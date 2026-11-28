@@ -49,54 +49,57 @@
   /* ---------- Picture style ---------- */
   const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
-  // Draws the photo using the memory's own letters: dark areas get big bold letters, light areas stay empty.
+  // Draws the photo out of the memory's own letters, small and dense, each one in the colour of the pixel it sits on.
   async function asciiBlob(text) {
     const img = await loadImg(imgURL);
     const side = Math.min(img.naturalWidth, img.naturalHeight);
     const sx = (img.naturalWidth - side) / 2, sy = (img.naturalHeight - side) / 2;
-    const W = 1400, cols = 96, cw = W / cols, chh = cw * 1.7, rows = Math.round(W / chh);
+    const W = 1800, cols = 210, cw = W / cols, chh = cw * 1.55, rows = Math.round(W / chh);
+    // Step down in two stages so the colours are averaged, not skipped over.
+    const mid = document.createElement('canvas'); mid.width = cols * 3; mid.height = rows * 3;
+    const mctx = mid.getContext('2d'); mctx.imageSmoothingQuality = 'high';
+    mctx.drawImage(img, sx, sy, side, side, 0, 0, mid.width, mid.height);
     const s = document.createElement('canvas'); s.width = cols; s.height = rows;
-    const sctx = s.getContext('2d', { willReadFrequently: true });
-    sctx.drawImage(img, sx, sy, side, side, 0, 0, cols, rows);
+    const sctx = s.getContext('2d', { willReadFrequently: true }); sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(mid, 0, 0, cols, rows);
     const px = sctx.getImageData(0, 0, cols, rows).data;
-    const lum = new Float32Array(cols * rows);
-    for (let i = 0; i < lum.length; i++) lum[i] = (0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) / 255;
-    const sorted = Float32Array.from(lum).sort();
-    const lo = sorted[Math.floor(sorted.length * .02)], hi = sorted[Math.floor(sorted.length * .98)] || 1;
     const letters = [...text.replace(/\s+/g, '')];
     const chars = letters.length ? letters : [...'memory'];
-    const out = document.createElement('canvas'); out.width = W; out.height = Math.round(rows * chh);
-    const o = out.getContext('2d');
-    o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
-    o.fillStyle = '#000'; o.textAlign = 'center'; o.textBaseline = 'middle';
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = Math.round(rows * chh);
+    const o = cv.getContext('2d');
+    o.fillStyle = '#0b0b0c'; o.fillRect(0, 0, cv.width, cv.height);
+    o.textAlign = 'center'; o.textBaseline = 'middle';
+    o.font = `600 ${Math.round(chh * 0.98)}px Inter, system-ui, sans-serif`;
     let n = 0;
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-      const l = Math.min(1, Math.max(0, (lum[y * cols + x] - lo) / ((hi - lo) || 1)));
-      const d = Math.pow(1 - l, 1.5);
-      if (d < .1) continue;
-      o.globalAlpha = .4 + .6 * d;
-      o.font = `${d > .5 ? 700 : 500} ${Math.round(chh * (.55 + .85 * d))}px Inter, system-ui, sans-serif`;
+      const i = (y * cols + x) * 4;
+      let r = px[i], g = px[i + 1], bl = px[i + 2];
+      if (Math.max(r, g, bl) < 14) { n++; continue; }           // true black stays empty
+      const lift = v => Math.min(255, 255 * Math.pow(v / 255, .78) * 1.08) | 0;   // lift shadows a little so detail shows
+      o.fillStyle = `rgb(${lift(r)},${lift(g)},${lift(bl)})`;
       o.fillText(chars[n++ % chars.length], x * cw + cw / 2, y * chh + chh / 2);
     }
-    return await new Promise(res => out.toBlob(res, 'image/png'));
+    return await new Promise(res => cv.toBlob(res, 'image/png'));
   }
 
-  let renderToken = 0;
+  let renderToken = 0, art = null;   // art = the ASCII version { url, blob }
   async function refresh() {
     if (!imgFile) return;
     const token = ++renderToken;
-    let next;
-    if (mode === 'ascii') {
+    let next = null;
+    if (mode !== 'photo') {
       const blob = await asciiBlob(note.value);
-      next = { url: URL.createObjectURL(blob), blob, ascii: true };
-    } else {
-      next = { url: imgURL, blob: null, ascii: false };
+      next = { url: URL.createObjectURL(blob), blob };
     }
-    if (token !== renderToken) { if (next.ascii) URL.revokeObjectURL(next.url); return; }
-    if (out?.ascii) URL.revokeObjectURL(out.url);
-    out = next;
+    if (token !== renderToken) { if (next) URL.revokeObjectURL(next.url); return; }
+    if (art) URL.revokeObjectURL(art.url);
+    art = next;
+    out = art ? { url: art.url, blob: art.blob, ascii: true } : { url: imgURL, blob: null, ascii: false };
     previewImg.src = out.url; thumb.src = out.url; thumb.hidden = false;
-    modeHint.hidden = mode !== 'ascii';
+    previewBox.classList.toggle('ascii', !!art);
+    modeHint.textContent = mode === 'ascii' ? 'Your memory\u2019s own letters draw the picture, each in the colour it sits on.'
+      : mode === 'both' ? 'Your friend gets the photo and can switch it to the letter version. Shown here: the letter version.' : '';
+    modeHint.hidden = mode === 'photo';
     if (downloads) save.hidden = false;
   }
   modes.addEventListener('click', e => {
@@ -191,16 +194,18 @@
     if (chosen < 0) return;
     await capsReady;
     if (!(caps?.db && caps?.assets)) { // running outside Claude (or not an editor): just preview
-      renderLetter(note.value.trim(), chosen, out.url, mode); show(letter); return;
+      renderLetter(note.value.trim(), chosen, { photo: imgURL, ascii: art?.url }, mode); show(letter); return;
     }
     send.disabled = true; sendText.textContent = 'sending…'; pickError.hidden = true;
     try {
-      const blob = await pictureBlob();
-      const asset = await caps.assets.upload(blob);
+      const doc = { note: note.value.trim(), wordIndex: chosen, mode, created: new Date().toISOString() };
+      if (mode === 'ascii') doc.imageId = (await caps.assets.upload(art.blob)).id;
+      else {
+        doc.imageId = (await caps.assets.upload(await shrink(imgFile))).id;
+        if (mode === 'both') doc.asciiId = (await caps.assets.upload(art.blob)).id;
+      }
       const id = newId();
-      await caps.db.collection('letters').doc(id).set({
-        note: note.value.trim(), wordIndex: chosen, imageId: asset.id, mode, created: new Date().toISOString()
-      });
+      await caps.db.collection('letters').doc(id).set(doc);
       link.value = SHARE_BASE + '#to-' + id;
       copyText.textContent = 'copy link';
       sentImg.src = out.url; save2.hidden = !downloads;
@@ -219,7 +224,7 @@
   openIt.addEventListener('click', () => { location.hash = link.value.split('#')[1]; });
 
   /* ---------- 4. The letter (what the friend sees) ---------- */
-  function renderLetter(text, wordIndex, src, kind) {
+  function renderLetter(text, wordIndex, src, kind) { // src = { photo, ascii }
     letter.classList.remove('open');
     const words = renderText(letter, text);
     const key = words[wordIndex];
@@ -229,9 +234,18 @@
     key.setAttribute('aria-label', key.textContent + ' — open the photo');
     key.append(makeUnderline());
     const fig = document.createElement('figure');
-    fig.className = 'photo' + (kind === 'ascii' ? ' ascii' : '');
-    const im = document.createElement('img'); im.src = src; im.alt = 'The memory';
+    fig.className = 'photo' + (kind === 'ascii' ? ' ascii' : '') + (kind === 'both' ? ' both' : '');
+    const im = document.createElement('img'); im.alt = 'The memory'; im.src = kind === 'ascii' ? src.ascii : src.photo;
     fig.append(im);
+    if (kind === 'both' && src.ascii) {
+      const ai = document.createElement('img'); ai.className = 'a-img'; ai.alt = 'The memory, drawn in letters'; ai.src = src.ascii;
+      const sw = document.createElement('button'); sw.type = 'button'; sw.className = 'swap'; sw.textContent = 'see it in letters';
+      sw.addEventListener('click', () => {
+        const on = fig.classList.toggle('show-ascii');
+        sw.textContent = on ? 'see the photo' : 'see it in letters';
+      });
+      fig.append(ai, sw);
+    }
     key.after(fig); // hidden until opened; display:block splits the paragraph around it
     key.addEventListener('click', () => toggle(key, fig));
     key.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(key, fig); } });
@@ -246,7 +260,9 @@
       const snap = await caps.db.collection('letters').doc(id).get();
       const d = snap.exists && snap.data();
       if (!d) { letter.textContent = 'This letter could not be found.'; return; }
-      renderLetter(String(d.note), Number(d.wordIndex), '/_blob/' + encodeURIComponent(String(d.imageId)), d.mode === 'ascii' ? 'ascii' : 'photo');
+      const blob = id => '/_blob/' + encodeURIComponent(String(id));
+      const kind = d.mode === 'ascii' ? 'ascii' : d.mode === 'both' ? 'both' : 'photo';
+      renderLetter(String(d.note), Number(d.wordIndex), { photo: blob(d.imageId), ascii: kind === 'ascii' ? blob(d.imageId) : d.asciiId ? blob(d.asciiId) : null }, kind);
     } catch (e) { letter.textContent = 'This letter could not be opened.'; }
   }
 
@@ -320,7 +336,9 @@
         display: 'block', position: 'fixed', margin: 0, left: figBefore.left + 'px', top: figBefore.top + 'px',
         width: figBefore.width + 'px', height: figBefore.height + 'px', zIndex: 4, pointerEvents: 'none'
       });
-      const gi = ghost.querySelector('img'); gi.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;';
+      const vis = fig.classList.contains('show-ascii') ? fig.querySelector('.a-img') : fig.querySelector('img');
+      const gi = vis.cloneNode(); gi.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;opacity:1;position:static;';
+      ghost.replaceChildren(gi); ghost.style.background = getComputedStyle(fig).backgroundColor;
       document.body.append(ghost);
       ghost.animate([
         { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, transform: 'translateY(0)' },
