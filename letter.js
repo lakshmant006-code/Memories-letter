@@ -1,33 +1,30 @@
 (() => {
-  const DEFAULT_NOTE = `Dear friend,
-I keep thinking about our day in Tucson, hiking up Mount Lemmon together. The ride up was an adventure on its own, winding higher through the mountains as the views opened up around us. The air felt cooler with every turn, and that beautiful breeze made the whole day feel so peaceful. I loved watching you play with Waco and seeing how much fun the two of you had together.
-One moment I can still picture clearly is you standing on top of the cliff, taking in the view while smoking a cigar. It felt like the whole mountain had gone quiet for a little while, and we could just enjoy being there. And then there was swimming in the lake, cooling off after the hike and making even more memories together. I’m so glad we got to share that day. It’s one I’ll always remember with a smile.
-Your friend,
-Lakshman`;
-
   const $ = id => document.getElementById(id);
-  const setup = $('setup'), letter = $('letter'), file = $('file'), drop = $('drop'),
-        preview = $('preview'), hint = $('dropHint'), note = $('note'), go = $('go');
+  const setup = $('setup'), letter = $('letter'), file = $('file'), pill = $('pill'), pillText = $('pillText'),
+        thumb = $('thumb'), change = $('change'), note = $('note');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let imgURL = null;
-
-  note.value = DEFAULT_NOTE;
 
   /* ---------- Upload ---------- */
   function takeFile(f) {
     if (!f || !f.type.startsWith('image/')) return;
     if (imgURL) URL.revokeObjectURL(imgURL);
     imgURL = URL.createObjectURL(f);
-    preview.src = imgURL; preview.hidden = false; hint.hidden = true;
-    go.disabled = false;
+    thumb.src = imgURL; thumb.hidden = false; change.hidden = false;
+    pillText.textContent = 'open my letter';
   }
   file.addEventListener('change', () => takeFile(file.files[0]));
-  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
+  change.addEventListener('click', () => file.click());
+  ['dragover', 'drop'].forEach(t => setup.addEventListener(t, e => e.preventDefault()));
+  setup.addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
 
-  go.addEventListener('click', () => {
-    if (!imgURL || !note.value.trim()) { note.focus(); return; }
+  pill.addEventListener('click', () => {
+    if (!imgURL) { file.click(); return; }
+    if (!note.value.trim()) {
+      const box = note.parentElement;
+      box.classList.remove('nudge'); void box.offsetWidth; box.classList.add('nudge');
+      note.focus(); return;
+    }
     buildLetter(note.value.trim());
     setup.hidden = true; letter.hidden = false;
     scrollTo({ top: 0 });
