@@ -105,25 +105,65 @@
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const o = prep(cv); for (const c of cells) drawCell(o, c, 1, 1); o.globalAlpha = 1; return cv;
   }
-  // The viewer watches the picture being written, letter by letter, in reading order.
+  // The viewer watches the picture being written, letter by letter, in reading order (about 2 seconds).
   function playLive(cv, cells, alive) {
-    const o = prep(cv), total = cells.length, TOTAL = 6000, DUR = 320;
-    cells.forEach((c, i) => { c.start = i / total * TOTAL; });
+    const o = prep(cv), total = cells.length, TOTAL = 2000, DUR = 260;
+    cells.forEach((c, i) => { c.start = i / total * TOTAL; c.stage = 0; });
     if (reduce) { o.drawImage(renderFull(cells), 0, 0); return; }
     let next = 0; const active = [], t0 = performance.now();
     (function step(now) {
       if (!alive()) return;
       const t = now - t0;
       while (next < total && cells[next].start <= t) active.push(cells[next++]);
+      // Each letter is drawn in three quick steps (small and faint, bigger, final) to stay smooth on phones.
       for (let i = active.length - 1; i >= 0; i--) {
-        const c = active[i], p = Math.min(1, (t - c.start) / DUR), e = 1 - Math.pow(1 - p, 3);
-        drawCell(o, c, .3 + .7 * e, .25 + .75 * e);
-        if (p >= 1) { active[i] = active[active.length - 1]; active.pop(); }
+        const c = active[i], p = (t - c.start) / DUR;
+        if (c.stage === 0) { drawCell(o, c, .45, .4); c.stage = 1; }
+        else if (c.stage === 1 && p >= .4) { drawCell(o, c, .8, .75); c.stage = 2; }
+        else if (c.stage === 2 && p >= .8) { drawCell(o, c, 1, 1); active[i] = active[active.length - 1]; active.pop(); }
       }
       o.globalAlpha = 1;
       if (next < total || active.length) requestAnimationFrame(step);
       else o.drawImage(renderFull(cells), 0, 0);                 // settle on the exact final picture
     })(t0);
+  }
+
+  /* ---------- Share by link (no server): the letter travels inside the link itself ---------- */
+  const SC = 96, SR = 60;              // the shared colour map: small enough to fit in a link
+  const toB64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const fromB64 = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
+  async function pipe(bytes, stream) {
+    const w = stream.writable.getWriter(); w.write(bytes); w.close();
+    return new Uint8Array(await new Response(stream.readable).arrayBuffer());
+  }
+  async function encodeShare(text, wordIndex, small) {
+    const c = document.createElement('canvas'); c.width = SC; c.height = SR;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(small, 0, 0, SC, SR);
+    const px = x.getImageData(0, 0, SC, SR).data, n = SC * SR;
+    const grid = new Uint8Array(Math.ceil(n * 1.5));        // 4 bits per colour channel
+    for (let i = 0, k = 0; i < n; i++) for (let ch = 0; ch < 3; ch++, k++) { const v = px[i * 4 + ch] >> 4; grid[k >> 1] |= (k & 1) ? v : v << 4; }
+    const meta = new TextEncoder().encode(JSON.stringify({ n: text, w: wordIndex }));
+    const all = new Uint8Array(2 + meta.length + grid.length);
+    all[0] = meta.length >> 8; all[1] = meta.length & 255; all.set(meta, 2); all.set(grid, 2 + meta.length);
+    if (window.CompressionStream) return 'z' + toB64(await pipe(all, new CompressionStream('deflate-raw')));
+    return 'r' + toB64(all);
+  }
+  async function decodeShare(str) {
+    let bytes = fromB64(str.slice(1));
+    if (str[0] === 'z') bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
+    const ml = (bytes[0] << 8) | bytes[1], meta = JSON.parse(new TextDecoder().decode(bytes.subarray(2, 2 + ml))), grid = bytes.subarray(2 + ml);
+    const small = document.createElement('canvas'); small.width = SC; small.height = SR;
+    const sx = small.getContext('2d'), img = sx.createImageData(SC, SR);
+    for (let i = 0, k = 0; i < SC * SR; i++) { for (let ch = 0; ch < 3; ch++, k++) { const v = (k & 1) ? grid[k >> 1] & 15 : grid[k >> 1] >> 4; img.data[i * 4 + ch] = v * 17; } img.data[i * 4 + 3] = 255; }
+    sx.putImageData(img, 0, 0);
+    const up = document.createElement('canvas'); up.width = COLS; up.height = ROWS;
+    const ux = up.getContext('2d'); ux.imageSmoothingQuality = 'high'; ux.drawImage(small, 0, 0, COLS, ROWS);
+    return { text: String(meta.n), wordIndex: Number(meta.w), small: up };
+  }
+  async function openFromLink(str) {
+    show(letter); letter.textContent = 'opening your letter\u2026';
+    try { const d = await decodeShare(str); renderLetter(d.text, d.wordIndex, { small: d.small }, 'live'); }
+    catch (e) { letter.textContent = 'This link looks incomplete. Ask your friend to send it again.'; }
   }
 
   let renderToken = 0, art = null;   // art = the ASCII version { url, blob }
@@ -203,7 +243,7 @@
       const choose = () => {
         words.forEach(o => { o.classList.remove('chosen'); o.querySelector(':scope > .ul')?.remove(); });
         w.classList.add('chosen'); w.append(makeUnderline());
-        chosen = i; send.disabled = false; sendText.textContent = caps?.db && caps?.assets ? 'send to my friend' : 'preview my letter';
+        chosen = i; send.disabled = false; sendText.textContent = 'send to my friend';
       };
       w.addEventListener('click', choose);
       w.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
@@ -231,8 +271,18 @@
   send.addEventListener('click', async () => {
     if (chosen < 0) return;
     await capsReady;
-    if (!(caps?.db && caps?.assets)) { // running outside Claude (or not an editor): just preview
-      renderLetter(note.value.trim(), chosen, { small: art.small }, 'live'); show(letter); return;
+    if (!(caps?.db && caps?.assets)) { // no Claude storage here: the letter goes inside the link itself
+      send.disabled = true; sendText.textContent = 'making your link\u2026'; pickError.hidden = true;
+      try {
+        link.value = location.href.split('#')[0] + '#m=' + await encodeShare(note.value.trim(), chosen, art.small);
+        $('sentHint').textContent = 'Copy the link and paste it into a message. Anyone with the link can open the letter and tap the underlined word.';
+        copyText.textContent = 'copy link'; sentImg.src = out.url; save2.hidden = !downloads;
+        show(sent);
+      } catch (e) {
+        pickError.textContent = 'Could not make the link. Try again.'; pickError.hidden = false;
+      }
+      send.disabled = false; sendText.textContent = 'send to my friend';
+      return;
     }
     send.disabled = true; sendText.textContent = 'sending…'; pickError.hidden = true;
     try {
@@ -332,6 +382,7 @@
   }
 
   function route() {
+    if (location.hash.startsWith('#m=')) { openFromLink(location.hash.slice(3)); return; }
     const m = /^#to-([a-z0-9]+)$/.exec(location.hash);
     if (m) openShared(m[1]);
   }
