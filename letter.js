@@ -470,6 +470,7 @@
     const chars = [...letter.querySelectorAll('.c')];
     const before = chars.map(c => c.getBoundingClientRect());
     const figBefore = fig.getBoundingClientRect();
+    const sx0 = scrollX, sy0 = scrollY;      // page position now, so the closing picture can stay tied to the page
     const kb = key.getBoundingClientRect();
     const k = center(kb);
     // Closing shrinks the page. Hold its height so nothing jumps; it is released when the animation ends.
@@ -519,7 +520,7 @@
       const ghost = fig.cloneNode(true);
       ghost.classList.add('ghost');
       Object.assign(ghost.style, {
-        display: 'block', position: 'fixed', margin: 0, left: figBefore.left + 'px', top: figBefore.top + 'px',
+        display: 'block', position: 'absolute', margin: 0, left: figBefore.left + sx0 + 'px', top: figBefore.top + sy0 + 'px',
         width: figBefore.width + 'px', height: figBefore.height + 'px', zIndex: 4, pointerEvents: 'none'
       });
       const cvs = fig.querySelector('canvas');
@@ -541,8 +542,12 @@
       ghost.animate([
         { transform: 'translate(0, 0) scale(1)', opacity: 1, offset: 0 },
         { transform: `translate(${dx * .72}px, ${dy * .72}px) scale(.4)`, opacity: 1, offset: .72 },
+        { transform: `translate(${dx * .96}px, ${dy * .96}px) scale(.06)`, opacity: 1, offset: .93 },
         { transform: `translate(${dx}px, ${dy}px) scale(.02)`, opacity: 0, offset: 1 }
       ], { duration: 1300, easing: EASE, fill: 'forwards' }).onfinish = () => ghost.remove();
+      // the word takes the picture in: a small pop as it lands
+      key.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)', offset: .4 }, { transform: 'scale(1)' }],
+        { duration: 480, delay: 1100, easing: 'cubic-bezier(.34, 1.4, .64, 1)' });
       longest = Math.max(longest, 1300);
       // if the page is now shorter than where the reader is scrolled, glide up to the new end instead of snapping
       const maxY = Math.max(0, $('canvas').offsetHeight * canvasScale() + 0 - innerHeight);
