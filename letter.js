@@ -57,16 +57,11 @@
   const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
   /* ---------- ASCII engine ----------
-     Two renderings of the same photo and the same memory text:
-       dense: 200 x 125 tiny letters, each in the colour of its spot and sized by brightness: a close ASCII picture.
-       poem:  the memory set as readable lines (48 x 30), coloured the same way.
-     The receiver sees the dense picture first and taps it to read the poem. */
+     The photo becomes a grid of 200 x 125 tiny letters taken, in order, from the memory. Each letter takes the
+     colour of its spot in the photo and is sized by its brightness, so the letters themselves form the picture. */
   const W = 2000, FONT = 'Inter, system-ui, -apple-system, sans-serif', BG = '#0b0b0c';
-  const mk = cols => { const cw = W / cols, ch = cw * 1.6; return { cols, cw, ch, rows: Math.round(W / ch) }; };
-  const LAY = { dense: mk(200), poem: mk(48) };
-  const COLS = LAY.dense.cols, ROWS = LAY.dense.rows, H = W;
+  const COLS = 200, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = W;
   const liftSoft = v => Math.min(255, 255 * Math.pow(v / 255, .7) * 1.2) | 0;
-  const liftPoem = v => Math.min(255, 70 + 185 * Math.pow(v / 255, .8)) | 0;     // keep shadows readable
 
   async function makeGrid(img) {
     const side = Math.min(img.naturalWidth, img.naturalHeight);
@@ -85,87 +80,60 @@
     const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, COLS, ROWS);
     return c;
   }
-  // Word-wrap the memory into rows x cols characters, repeating it (with a dash between rounds) to fill the picture.
-  function layoutText(text, cols, rows) {
-    let words = text.trim().split(/\s+/).filter(Boolean);
-    if (!words.length) words = ['memory'];
-    const tokens = [...words, '\u2014'];
-    const out = []; let ti = 0, rest = null;
-    for (let r = 0; r < rows; r++) {
-      let col = 0; const row = [];
-      for (;;) {
-        const w = rest ?? tokens[ti % tokens.length], fromRest = rest !== null;
-        if (w.length > cols) { if (col === 0) { row.push(...w.slice(0, cols)); rest = w.slice(cols); col = cols; } break; }
-        if (col + (col ? 1 : 0) + w.length > cols) break;
-        if (col) { row.push(' '); col++; }
-        row.push(...w); col += w.length;
-        if (fromRest) rest = null; else ti++;
-      }
-      while (row.length < cols) row.push(' ');
-      out.push(...row);
-    }
-    return out;
-  }
-  function cellsFrom(small, text, kind) {
-    const L = LAY[kind];
+  function cellsFrom(small, text) {
     let src = small;
-    if (small.width !== L.cols) {                       // resample the colour map to this layout
-      src = document.createElement('canvas'); src.width = L.cols; src.height = L.rows;
-      const x = src.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(small, 0, 0, L.cols, L.rows);
+    if (small.width !== COLS || small.height !== ROWS) {   // resample older or smaller colour maps
+      src = document.createElement('canvas'); src.width = COLS; src.height = ROWS;
+      const x = src.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(small, 0, 0, COLS, ROWS);
     }
-    const px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, L.cols, L.rows).data, cells = [];
-    if (kind === 'poem') {
-      const glyphs = layoutText(text, L.cols, L.rows);
-      for (let y = 0; y < L.rows; y++) for (let x = 0; x < L.cols; x++) {
-        const k = y * L.cols + x, i = k * 4, r = px[i], g = px[i + 1], b = px[i + 2], gl = glyphs[k], filler = gl === ' ', l = (.2126 * r + .7152 * g + .0722 * b) / 255;
-        cells.push({ x: x * L.cw + L.cw / 2, y: y * L.ch + L.ch / 2, sz: Math.round(L.ch * .86 * (.82 + .18 * l)), a: filler ? .55 : 1,
-          col: `rgb(${liftPoem(r)},${liftPoem(g)},${liftPoem(b)})`, ch: filler ? '\u00b7' : gl });
-      }
-    } else {
-      const letters = [...text.replace(/\s+/g, '')], chars = letters.length ? letters : [...'memory']; let n = 0;
-      for (let y = 0; y < L.rows; y++) for (let x = 0; x < L.cols; x++) {
-        const i = (y * L.cols + x) * 4, r = px[i], g = px[i + 1], b = px[i + 2];
-        if (Math.max(r, g, b) < 14) continue;               // true black stays empty
-        const l = (.2126 * r + .7152 * g + .0722 * b) / 255;
-        cells.push({ x: x * L.cw + L.cw / 2, y: y * L.ch + L.ch / 2, sz: Math.round(L.ch * (.72 + .5 * l)), a: 1,
-          col: `rgb(${liftSoft(r)},${liftSoft(g)},${liftSoft(b)})`, ch: chars[n++ % chars.length] });
-      }
+    const px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, COLS, ROWS).data, cells = [];
+    const letters = [...text.replace(/\s+/g, '')], chars = letters.length ? letters : [...'memory']; let n = 0;
+    for (let gy = 0; gy < ROWS; gy++) for (let gx = 0; gx < COLS; gx++) {
+      const i = (gy * COLS + gx) * 4, r = px[i], g = px[i + 1], b = px[i + 2];
+      if (Math.max(r, g, b) < 14) continue;               // true black stays empty
+      const l = (.2126 * r + .7152 * g + .0722 * b) / 255;
+      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: Math.round(CH * (.72 + .5 * l)),
+        col: `rgb(${liftSoft(r)},${liftSoft(g)},${liftSoft(b)})`, ch: chars[n++ % chars.length], start: 0 });
     }
     return cells;
   }
   function prep(canvas) {
     const o = canvas.getContext('2d');
-    o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(0, 0, canvas.width, canvas.height);
+    o.globalAlpha = 1; o.globalCompositeOperation = 'source-over'; o.fillStyle = BG; o.fillRect(0, 0, canvas.width, canvas.height);
     o.textAlign = 'center'; o.textBaseline = 'middle'; return o;
   }
   function renderFull(cells) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const o = prep(cv);
-    for (const c of cells) { o.font = `400 ${c.sz}px ${FONT}`; o.globalAlpha = c.a; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y); }
-    o.globalAlpha = 1; return cv;
+    for (const c of cells) { o.font = `400 ${c.sz}px ${FONT}`; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y); }
+    return cv;
   }
-  const easeInOut = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
-  // Wipes `full` onto the canvas, left to right, each row a little after the one above.
-  // first: clear each row and let it rise into place. Otherwise it just wipes over what is there.
-  function playWipe(cv, full, kind, first, alive) {
-    const o = first ? prep(cv) : cv.getContext('2d'), L = LAY[kind];
-    if (reduce) { o.globalAlpha = 1; o.drawImage(full, 0, 0); return; }
-    const STEP = kind === 'dense' ? 11 : 45, DUR = kind === 'dense' ? 1000 : 900, END = (L.rows - 1) * STEP + DUR, t0 = performance.now(), EDGE = W * .1;
+  // Every letter animates on its own: it rises a little, grows and fades up. A soft diagonal wave sets when each one starts.
+  function playLetters(cv, full, cells, alive) {
+    const o = prep(cv);
+    if (reduce) { o.drawImage(full, 0, 0); return; }
+    const T = 1800, DUR = 480, JITTER = 160;
+    for (const c of cells) c.start = ((c.gx / COLS) * .45 + (c.gy / ROWS) * .55) * T + Math.random() * JITTER;
+    const order = cells.slice().sort((a, b) => a.start - b.start), active = [];
+    let next = 0; const t0 = performance.now();
     (function step(now) {
       if (!alive()) return;
       const t = now - t0;
-      for (let r = 0; r < L.rows; r++) {
-        const p = (t - r * STEP) / DUR; if (p <= 0) break; if (p >= 1.02) continue;
-        const e = easeInOut(Math.min(1, p)), y = r * L.ch, x1 = W * e, rise = first ? (1 - e) * L.ch * .35 : 0;
-        o.save(); o.beginPath(); o.rect(0, y, W, L.ch); o.clip();
-        if (first) { o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(0, y, W, L.ch); }
-        if (x1 > 0) o.drawImage(full, 0, y, x1, L.ch, 0, y + rise, x1, L.ch);
-        const ex = Math.min(EDGE, W - x1);
-        if (ex > 0 && p < 1) { o.globalAlpha = .35; o.drawImage(full, x1, y, ex, L.ch, x1, y + rise * 1.6, ex, L.ch); }
-        o.restore();
+      while (next < order.length && order[next].start <= t) active.push(order[next++]);
+      for (let i = active.length - 1; i >= 0; i--) {     // clear each animating cell
+        const c = active[i];
+        o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(c.gx * CW, c.gy * CH, CW, CH);
       }
-      o.globalAlpha = 1;
-      if (t < END + 60) requestAnimationFrame(step); else o.drawImage(full, 0, 0);
+      o.globalCompositeOperation = 'lighter';              // then add the letter back in: it can never cover a neighbour
+      for (let i = active.length - 1; i >= 0; i--) {
+        const c = active[i], p = Math.min(1, (t - c.start) / DUR), e = 1 - Math.pow(1 - p, 3);
+        const s = .55 + .45 * e, x = c.gx * CW, y = c.gy * CH;
+        o.globalAlpha = e;
+        o.drawImage(full, x, y, CW, CH, x + CW * (1 - s) / 2, y + CH * (1 - s) / 2 + (1 - e) * CH * .3, CW * s, CH * s);
+        if (p >= 1) { active[i] = active[active.length - 1]; active.pop(); }
+      }
+      o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1;
+      if (next < order.length || active.length) requestAnimationFrame(step); else o.drawImage(full, 0, 0);
     })(t0);
   }
 
@@ -236,7 +204,7 @@
     if (mode !== 'photo') {
       try { await document.fonts.load(`300 20px ${FONT}`); } catch (e) {}
       const small = await makeGrid(await loadImg(imgURL));
-      const blob = await new Promise(res => renderFull(cellsFrom(small, note.value, 'dense')).toBlob(res, 'image/png'));
+      const blob = await new Promise(res => renderFull(cellsFrom(small, note.value)).toBlob(res, 'image/png'));
       next = { url: URL.createObjectURL(blob), blob, small };
     }
     if (token !== renderToken) { if (next) URL.revokeObjectURL(next.url); return; }
@@ -245,7 +213,7 @@
     out = art ? { url: art.url, blob: art.blob, ascii: true } : { url: imgURL, blob: null, ascii: false };
     previewImg.src = out.url; thumb.src = out.url; thumb.hidden = false;
     previewBox.classList.toggle('ascii', !!art);
-    modeHint.textContent = art ? 'Your photo is drawn in your memory\u2019s letters. Your friend taps the picture to read the whole poem.'
+    modeHint.textContent = art ? 'Your photo is drawn in your memory\u2019s letters. Your friend watches every letter appear.'
       : 'Your friend gets your normal photo.';
     modeHint.hidden = false;
     if (downloads) save.hidden = false;
@@ -415,42 +383,32 @@
 
   function buildLive(fig, text, src) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.style.aspectRatio = '1 / 1';
-    cv.setAttribute('role', 'button'); cv.tabIndex = 0; cv.style.cursor = 'pointer';
-    cv.setAttribute('aria-label', 'The memory drawn in letters. Tap to read it.');
+    cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'The memory, drawn with its own letters');
     prep(cv);
-    const tip = document.createElement('span'); tip.className = 'tip'; tip.textContent = 'tap the picture to read it';
-    let full = null, state = 'dense', token = 0;
+    let cells = null, full = null, token = 0;
     const ready = async () => {
-      if (full) return full;
+      if (full) return;
       try { await document.fonts.load(`400 20px ${FONT}`); } catch (e) {}
-      const small = src.small || await gridFromURL(src.gridURL);
-      full = { dense: renderFull(cellsFrom(small, text, 'dense')), poem: renderFull(cellsFrom(small, text, 'poem')) };
-      return full;
+      cells = cellsFrom(src.small || await gridFromURL(src.gridURL), text);
+      full = renderFull(cells);
     };
-    const go = async (kind, first) => {
+    fig._start = async () => {          // each time the picture opens, its letters appear again
       const my = ++token;
       await ready();
-      if (my !== token) return;
-      state = kind; tip.textContent = kind === 'dense' ? 'tap the picture to read it' : 'tap to see the picture';
-      playWipe(cv, full[kind], kind, first, () => my === token);
+      if (my === token) playLetters(cv, full, cells, () => my === token);
     };
-    fig._start = () => go('dense', true);   // each time the picture opens it draws itself again
     fig._stop = () => { token++; };
-    const flip = () => go(state === 'dense' ? 'poem' : 'dense', false);
-    cv.addEventListener('click', flip);
-    cv.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
     const sv = document.createElement('button');
     sv.type = 'button'; sv.className = 'swap'; sv.textContent = 'save image'; sv.hidden = true;
     capsReady.then(() => { sv.hidden = !downloads; });
-    sv.addEventListener('click', async e => {
-      e.stopPropagation();
+    sv.addEventListener('click', async () => {
       try {
         await ready();
-        const blob = await new Promise(r => full.dense.toBlob(r, 'image/png'));
+        const blob = await new Promise(r => full.toBlob(r, 'image/png'));
         await downloads.save({ filename: 'a-memory.png', data: blob });
       } catch (err) { /* declined or unavailable */ }
     });
-    fig.append(cv, tip, sv);
+    fig.append(cv, sv);
   }
 
   async function openShared(id) {
