@@ -1,6 +1,14 @@
-# Render Blueprint: serves the repo root as a static site (no build step).
+# Render Blueprint. A small Node web service: it serves the site and stores letters under short ids,
+# so the link you send is short (for example https://your-site.onrender.com/#l-k3x9ab2f).
+#
+# Letters are kept in DATA_DIR. On Render's free plan the disk is wiped when the service restarts or redeploys;
+# to keep letters permanently, upgrade the plan, add a disk and set DATA_DIR to its mount path, for example:
+#   disk: { name: letters, mountPath: /var/data, sizeGB: 1 }
+#   envVars: [{ key: DATA_DIR, value: /var/data }]
 services:
   - type: web
     name: memories-letter
-    runtime: static
-    staticPublishPath: .
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js

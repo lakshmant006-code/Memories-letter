@@ -141,3 +141,12 @@ body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; col
 
 .text .photo .tip { position: absolute; left: 12px; bottom: 12px; z-index: 2; padding: 7px 13px; border-radius: 999px; font-size: 14px; line-height: 1.2;
   color: #fff; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.25); pointer-events: none; }
+
+/* Full-screen zoom for reading the small letters */
+.zoom { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
+.zoom-scroll { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; }
+.zoom-scroll img { display: block; width: 260vw; max-width: 2000px; min-width: 100%; height: auto; }
+.zoom-bar { display: flex; justify-content: center; gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); background: #000; }
+.zoom-bar button { font: inherit; font-size: 16px; padding: 10px 18px; border: 1px solid #fff; border-radius: 999px; background: transparent; color: #fff; cursor: pointer; }
+.zoom-bar button:first-child { background: #fff; color: #000; }
+.text .photo .swap[hidden], .change[hidden] { display: none; }

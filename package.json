@@ -1,0 +1,8 @@
+{
+  "name": "memories-letter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A letter with a photo drawn in your own words.",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

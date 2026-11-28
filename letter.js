@@ -33,7 +33,6 @@
       const [db, assets] = await Promise.all([claude.use('db'), claude.use('assets')]);
       caps = { db, assets };
       downloads = await claude.use('downloads');
-      if (downloads) { save.hidden = !out; }
     } catch (e) { caps = null; }
   }
   const capsReady = loadCaps();
@@ -60,8 +59,8 @@
      The photo becomes a grid of 200 x 125 tiny letters taken, in order, from the memory. Each letter takes the
      colour of its spot in the photo and is sized by its brightness, so the letters themselves form the picture. */
   const W = 2000, FONT = 'Inter, system-ui, -apple-system, sans-serif', BG = '#0b0b0c';
-  const COLS = 200, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = W;
-  const liftSoft = v => Math.min(255, 255 * Math.pow(v / 255, .7) * 1.2) | 0;
+  const COLS = 120, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = W;
+  const liftSoft = v => Math.min(255, 60 + 195 * Math.pow(v / 255, .75)) | 0;   // bright, and shadows stay legible
 
   async function makeGrid(img) {
     const side = Math.min(img.naturalWidth, img.naturalHeight);
@@ -80,20 +79,39 @@
     const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, COLS, ROWS);
     return c;
   }
+  // Word-wrap the message into ROWS lines of COLS characters so every word stays whole and the lines can be read.
+  // The message repeats (with a dash between rounds) to fill the picture.
+  function layoutText(text) {
+    let words = text.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) words = ['memory'];
+    const tokens = [...words, '\u2014'], out = []; let ti = 0, rest = null;
+    for (let r = 0; r < ROWS; r++) {
+      let col = 0; const row = [];
+      for (;;) {
+        const w = rest ?? tokens[ti % tokens.length], fromRest = rest !== null;
+        if (w.length > COLS) { if (col === 0) { row.push(...w.slice(0, COLS)); rest = w.slice(COLS); col = COLS; } break; }
+        if (col + (col ? 1 : 0) + w.length > COLS) break;
+        if (col) { row.push(' '); col++; }
+        row.push(...w); col += w.length;
+        if (fromRest) rest = null; else ti++;
+      }
+      while (row.length < COLS) row.push(' ');
+      out.push(...row);
+    }
+    return out;
+  }
   function cellsFrom(small, text) {
     let src = small;
-    if (small.width !== COLS || small.height !== ROWS) {   // resample older or smaller colour maps
+    if (small.width !== COLS || small.height !== ROWS) {   // resample older or different colour maps
       src = document.createElement('canvas'); src.width = COLS; src.height = ROWS;
       const x = src.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(small, 0, 0, COLS, ROWS);
     }
-    const px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, COLS, ROWS).data, cells = [];
-    const letters = [...text.replace(/\s+/g, '')], chars = letters.length ? letters : [...'memory']; let n = 0;
+    const px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, COLS, ROWS).data, glyphs = layoutText(text), cells = [];
     for (let gy = 0; gy < ROWS; gy++) for (let gx = 0; gx < COLS; gx++) {
-      const i = (gy * COLS + gx) * 4, r = px[i], g = px[i + 1], b = px[i + 2];
-      if (Math.max(r, g, b) < 14) continue;               // true black stays empty
+      const k = gy * COLS + gx, i = k * 4, r = px[i], g = px[i + 1], b = px[i + 2], gl = glyphs[k], gap = gl === ' ';
       const l = (.2126 * r + .7152 * g + .0722 * b) / 255;
-      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: Math.round(CH * (.72 + .5 * l)),
-        col: `rgb(${liftSoft(r)},${liftSoft(g)},${liftSoft(b)})`, ch: chars[n++ % chars.length], start: 0 });
+      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: Math.round(CH * (gap ? .7 : .78 + .3 * l)), a: gap ? .5 : 1, w: gap ? 400 : 500,
+        col: `rgb(${liftSoft(r)},${liftSoft(g)},${liftSoft(b)})`, ch: gap ? '\u00b7' : gl, start: 0 });
     }
     return cells;
   }
@@ -105,7 +123,8 @@
   function renderFull(cells) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const o = prep(cv);
-    for (const c of cells) { o.font = `400 ${c.sz}px ${FONT}`; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y); }
+    for (const c of cells) { o.font = `${c.w} ${c.sz}px ${FONT}`; o.globalAlpha = c.a; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y); }
+    o.globalAlpha = 1;
     return cv;
   }
   // Every letter animates on its own: it rises a little, grows and fades up. A soft diagonal wave sets when each one starts.
@@ -138,7 +157,7 @@
   }
 
   /* ---------- Share by link (no server): the letter travels inside the link itself ---------- */
-  const SC = 120, SR = 75;             // the shared colour map: small enough for a link
+  const SC = COLS, SR = ROWS;          // the shared colour map: one colour per letter
   const toB64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
   const fromB64 = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
   async function pipe(bytes, stream) {
@@ -213,10 +232,10 @@
     out = art ? { url: art.url, blob: art.blob, ascii: true } : { url: imgURL, blob: null, ascii: false };
     previewImg.src = out.url; thumb.src = out.url; thumb.hidden = false;
     previewBox.classList.toggle('ascii', !!art);
-    modeHint.textContent = art ? 'Your photo is drawn in your memory\u2019s letters. Your friend watches every letter appear.'
+    modeHint.textContent = art ? 'Your message is written across the picture, line by line, so it can be read. Tap the picture to zoom in.'
       : 'Your friend gets your normal photo.';
     modeHint.hidden = false;
-    if (downloads) save.hidden = false;
+    save.hidden = false;
   }
   modes.addEventListener('click', e => {
     const b = e.target.closest('.mode'); if (!b || b.dataset.mode === mode) return;
@@ -227,13 +246,31 @@
   let typing; note.addEventListener('input', () => { if (mode === 'ascii') { clearTimeout(typing); typing = setTimeout(refresh, 500); } });
 
   async function pictureBlob() { return out?.blob || await shrink(imgFile); }
-  async function savePicture() {
-    if (!downloads || !imgFile) return;
-    try {
-      const blob = await pictureBlob();
-      await downloads.save({ filename: out?.ascii ? 'my-memory.png' : 'my-memory.jpg', data: blob });
-    } catch (e) { /* declined or unavailable: nothing to do */ }
+  // Saves a file: through Claude when it is available, otherwise as a normal browser download.
+  async function saveBlob(blob, filename) {
+    if (downloads) { try { await downloads.save({ filename, data: blob }); } catch (e) { /* declined */ } return; }
+    const u = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = u; a.download = filename; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 4000);
   }
+  async function savePicture() {
+    if (!imgFile) return;
+    await saveBlob(await pictureBlob(), out?.ascii ? 'my-memory.png' : 'my-memory.jpg');
+  }
+  // Tap a picture to see it full screen and pinch or scroll to read the small letters.
+  function openZoom(url, onSave) {
+    const ov = document.createElement('div'); ov.className = 'zoom'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Picture, zoomed');
+    const box = document.createElement('div'); box.className = 'zoom-scroll';
+    const im = document.createElement('img'); im.src = url; im.alt = 'The picture, large';
+    box.append(im);
+    const bar = document.createElement('div'); bar.className = 'zoom-bar';
+    const sv = document.createElement('button'); sv.type = 'button'; sv.textContent = 'save image'; sv.addEventListener('click', onSave);
+    const x = document.createElement('button'); x.type = 'button'; x.textContent = 'close'; x.addEventListener('click', () => ov.remove());
+    bar.append(sv, x); ov.append(box, bar); document.body.append(ov);
+    ov.addEventListener('keydown', e => { if (e.key === 'Escape') ov.remove(); }); x.focus();
+  }
+  previewImg.style.cursor = 'zoom-in';
+  previewImg.addEventListener('click', () => { if (out) openZoom(out.url, savePicture); });
   save.addEventListener('click', savePicture);
   save2.addEventListener('click', savePicture);
 
@@ -312,11 +349,18 @@
     if (!(caps?.db && caps?.assets)) { // no Claude storage here: the letter goes inside the link itself
       send.disabled = true; sendText.textContent = 'making your link\u2026'; pickError.hidden = true;
       try {
-        const base = location.href.split('#')[0];
-        link.value = art ? base + '#m=' + await encodeShare(note.value.trim(), chosen, art.small)
-                         : base + '#p=' + await encodeSharePhoto(note.value.trim(), chosen);
+        const base = location.href.split('#')[0], kind = art ? 'm' : 'p';
+        const payload = art ? await encodeShare(note.value.trim(), chosen, art.small) : await encodeSharePhoto(note.value.trim(), chosen);
+        let id = null;                                   // with a server behind the page, the letter is stored and the link stays short
+        if (/^https?:$/.test(location.protocol)) {
+          try {
+            const r = await fetch('/api/letters', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ k: kind, d: payload }) });
+            if (r.ok) id = (await r.json()).id;
+          } catch (e) { /* no server: fall back to the long link */ }
+        }
+        link.value = id ? base + '#l-' + id : base + '#' + kind + '=' + payload;
         $('sentHint').textContent = 'Copy the link and paste it into a message. Anyone with the link can open the letter and tap the underlined word.';
-        copyText.textContent = 'copy link'; sentImg.src = out.url; save2.hidden = !downloads;
+        copyText.textContent = 'copy link'; sentImg.src = out.url; save2.hidden = false;
         show(sent);
       } catch (e) {
         pickError.textContent = 'Could not make the link. Try again.'; pickError.hidden = false;
@@ -337,7 +381,7 @@
       await caps.db.collection('letters').doc(id).set(doc);
       link.value = SHARE_BASE + '#to-' + id;
       copyText.textContent = 'copy link';
-      sentImg.src = out.url; save2.hidden = !downloads;
+      sentImg.src = out.url; save2.hidden = false;
       show(sent);
     } catch (e) {
       pickError.textContent = 'Could not send the letter (' + (e && (e.code || e.message) || 'unknown error') + '). Try again.';
@@ -400,13 +444,14 @@
     fig._stop = () => { token++; };
     const sv = document.createElement('button');
     sv.type = 'button'; sv.className = 'swap'; sv.textContent = 'save image'; sv.hidden = true;
-    capsReady.then(() => { sv.hidden = !downloads; });
-    sv.addEventListener('click', async () => {
-      try {
-        await ready();
-        const blob = await new Promise(r => full.toBlob(r, 'image/png'));
-        await downloads.save({ filename: 'a-memory.png', data: blob });
-      } catch (err) { /* declined or unavailable */ }
+    sv.hidden = false;
+    const blobOf = async () => { await ready(); return await new Promise(r => full.toBlob(r, 'image/png')); };
+    sv.addEventListener('click', async e => { e.stopPropagation(); await saveBlob(await blobOf(), 'a-memory.png'); });
+    // tap the picture itself to zoom in and read it
+    cv.style.cursor = 'zoom-in';
+    cv.addEventListener('click', async () => {
+      const b = await blobOf(); const u = URL.createObjectURL(b);
+      openZoom(u, async () => saveBlob(b, 'a-memory.png'));
     });
     fig.append(cv, sv);
   }
@@ -427,7 +472,19 @@
     } catch (e) { letter.textContent = 'This letter could not be opened.'; }
   }
 
+  async function openStored(id) {
+    show(letter); letter.textContent = 'opening your letter\u2026';
+    try {
+      const r = await fetch('/api/letters/' + id);
+      if (!r.ok) throw new Error('missing');
+      const { k, d } = await r.json();
+      if (k === 'p') await openFromPhotoLink(d); else await openFromLink(d);
+    } catch (e) { letter.textContent = 'This letter could not be found. It may have expired. Ask your friend to send it again.'; }
+  }
+
   function route() {
+    const short = /^#l-([a-z0-9]{8})$/.exec(location.hash);
+    if (short) { openStored(short[1]); return; }
     if (location.hash.startsWith('#m=')) { openFromLink(location.hash.slice(3)); return; }
     if (location.hash.startsWith('#p=')) { openFromPhotoLink(location.hash.slice(3)); return; }
     const m = /^#to-([a-z0-9]+)$/.exec(location.hash);
