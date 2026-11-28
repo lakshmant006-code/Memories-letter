@@ -7,7 +7,7 @@
   const file = $('file'), pill = $('pill'), pillText = $('pillText'), thumb = $('thumb'), change = $('change'), note = $('note');
   const pickText = $('pickText'), send = $('send'), sendText = $('sendText'), back = $('back'), pickError = $('pickError');
   const link = $('link'), copy = $('copy'), copyText = $('copyText'), openIt = $('openIt');
-  const previewBox = $('previewBox'), previewImg = $('previewImg'), modeHint = $('modeHint'),
+  const emptyBox = $('emptyBox'), previewBox = $('previewBox'), previewImg = $('previewImg'), modeHint = $('modeHint'),
         save = $('save'), save2 = $('save2'), sentImg = $('sentImg');
 
   let imgURL = null;      // local preview URL of the photo
@@ -43,12 +43,13 @@
     if (!f || !f.type.startsWith('image/')) return;
     if (imgURL) URL.revokeObjectURL(imgURL);
     imgFile = f; imgURL = URL.createObjectURL(f);
-    change.hidden = false; previewBox.hidden = false;
+    change.hidden = false; previewBox.hidden = false; emptyBox.hidden = true;
     pillText.textContent = 'choose a word';
     refresh();
   }
   file.addEventListener('change', () => takeFile(file.files[0]));
   change.addEventListener('click', () => file.click());
+  emptyBox.addEventListener('click', () => file.click());
   ['dragover', 'drop'].forEach(t => setup.addEventListener(t, e => e.preventDefault()));
   setup.addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
 

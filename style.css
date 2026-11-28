@@ -122,11 +122,19 @@ body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; col
   .canvas { width: 980px; padding: 215px 58px 36px; }
   .eye { left: 50%; margin-left: -145px; top: 40px; }
   .text, .pick, .sent { margin-left: auto; margin-right: auto; }
-  .setup { width: 100%; margin: 10px 0 0; display: grid; grid-template-columns: 495px 320px; column-gap: 44px; justify-content: center; align-content: start; }
-  .memory-box { grid-column: 1; grid-row: 1 / span 3; height: 540px; }
+  .setup { width: 100%; margin: 10px 0 0; display: grid; grid-template-columns: 495px 320px; column-gap: 44px; justify-content: center; }
+  .memory-box { height: 540px; }
   .setup textarea { height: 100%; }
-  .preview { grid-column: 2; grid-row: 1; margin: 0; align-self: start; }
-  #modeHint { grid-column: 2; grid-row: 2; align-self: start; }
-  .actions { grid-column: 2; grid-row: 3; margin-top: 24px; align-self: start; }
-  .preview[hidden] + #modeHint + .actions { margin-top: 0; }
+  .side { height: 540px; display: flex; flex-direction: column; justify-content: center; }
+  .side .empty { display: flex; }
+  .side .preview { margin: 0; }
+  .side .actions { margin-top: 24px; }
+  .side .empty:not([hidden]) ~ .actions { margin-top: 28px; }
 }
+
+/* Placeholder that holds the photo's place on desktop before one is chosen */
+.empty { display: none; align-items: center; justify-content: center; text-align: center; width: 100%; aspect-ratio: 1 / 1; padding: 24px;
+  border: 1px dashed #000; border-radius: 20px; background: #fff; color: #000; font: inherit; font-size: 16px; line-height: 1.35; cursor: pointer;
+  transition: background .2s, transform .2s; }
+.empty:hover { background: #f4f4f4; transform: rotate(-.6deg); }
+.empty[hidden] { display: none !important; }
