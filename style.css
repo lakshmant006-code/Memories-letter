@@ -4,7 +4,7 @@ html, body { margin: 0; background: var(--paper); }
 body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); }
 
 /* Design canvas is 623px wide (Figma "Frame 2"); script.js scales it down on narrow screens. */
-.fit { width: 100%; overflow: hidden; display: flex; justify-content: center; }
+.fit { width: 100%; overflow: hidden; display: flex; justify-content: center; align-items: flex-start; }
 .canvas { position: relative; width: 623px; padding: 240px 58px 90px; flex: none; transform-origin: top left; }
 
 .eye { position: absolute; left: 170px; top: 70px; width: 290px; height: 170px; }
