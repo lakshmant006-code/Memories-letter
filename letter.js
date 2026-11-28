@@ -472,6 +472,8 @@
     const figBefore = fig.getBoundingClientRect();
     const kb = key.getBoundingClientRect();
     const k = center(kb);
+    // Closing shrinks the page. Hold its height so nothing jumps; it is released when the animation ends.
+    if (!opening) $('fit').style.minHeight = $('fit').offsetHeight + 'px';
 
     letter.classList.toggle('open', opening);
     // The underline belongs to the word, so it glides with it instead of jumping.
@@ -489,8 +491,9 @@
     // Letters that have to move, in reading order: they drop into place one after another.
     const movers = chars.map((c, i) => i).filter(i => Math.hypot(before[i].left - after[i].left, before[i].top - after[i].top) / scale >= .5);
     const rank = new Map(movers.map((i, n) => [i, n]));
-    const spread = Math.min(3200, movers.length * 15);     // letters set off one after another, in reading order
-    const LDUR = 650, LEASE = 'cubic-bezier(.45, 0, .2, 1)';  // and each one drops on its own, quickly and smoothly
+    // letters set off one after another, in reading order, each one moving on its own, quickly and smoothly
+    const spread = opening ? Math.min(3200, movers.length * 15) : Math.min(1200, movers.length * 7);
+    const LDUR = opening ? 650 : 750, LEASE = 'cubic-bezier(.45, 0, .2, 1)';
     chars.forEach((c, i) => {
       if (!rank.has(i)) return;
       const a = after[i], b = before[i];
@@ -532,13 +535,18 @@
       }
       ghost.replaceChildren(gi); ghost.style.background = getComputedStyle(fig).backgroundColor;
       document.body.append(ghost);
+      // the picture rolls up like a blind: its bottom edge rises while the lines below follow it up
       ghost.animate([
-        { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, transform: 'translateY(0)' },
-        { clipPath: 'inset(0 0 100% 0 round 20px)', opacity: 0, transform: 'translateY(-28px)' }
-      ], { duration: 1100, easing: EASE, fill: 'forwards' }).onfinish = () => ghost.remove();
-      longest = Math.max(longest, 1100);
+        { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, offset: 0 },
+        { clipPath: 'inset(0 0 55% 0 round 20px)', opacity: 1, offset: .6 },
+        { clipPath: 'inset(0 0 100% 0 round 20px)', opacity: 0, offset: 1 }
+      ], { duration: 1300, easing: EASE, fill: 'forwards' }).onfinish = () => ghost.remove();
+      longest = Math.max(longest, 1300);
+      // if the page is now shorter than where the reader is scrolled, glide up to the new end instead of snapping
+      const maxY = Math.max(0, $('canvas').offsetHeight * canvasScale() + 0 - innerHeight);
+      if (scrollY > maxY) scrollTo({ top: maxY, behavior: 'smooth' });
     }
 
-    setTimeout(() => { busy = false; }, longest);
+    setTimeout(() => { busy = false; if (!opening) $('fit').style.minHeight = ''; }, longest + 80);
   }
 })();
