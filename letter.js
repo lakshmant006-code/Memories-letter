@@ -176,9 +176,10 @@
   addEventListener('hashchange', route);
   route();
 
-  /* ---------- Kinetic open / close (FLIP per letter) ---------- */
+  /* ---------- Smooth open / close (FLIP per letter) ---------- */
   let busy = false;
-  const rand = (a, b) => a + Math.random() * (b - a);
+  const EASE = 'cubic-bezier(.65, 0, .35, 1)';           // ease-in-out
+  const DUR = 1300;
   const center = r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
   const canvasScale = () => $('canvas').getBoundingClientRect().width / 623 || 1;
 
@@ -190,70 +191,60 @@
 
     const chars = [...letter.querySelectorAll('.c')];
     const before = chars.map(c => c.getBoundingClientRect());
+    const figBefore = fig.getBoundingClientRect();
     const kb = key.getBoundingClientRect();
+    const k = center(kb);
 
     letter.classList.toggle('open', opening);
+    // The underline belongs to the word, so it glides with it instead of jumping.
+    const ul = key.querySelector(':scope > .ul');
+    const ka = key.getBoundingClientRect(), s0 = canvasScale();
+    if (ul) ul.animate([{ transform: `translate(${(kb.left - ka.left) / s0}px, ${(kb.top - ka.top) / s0}px)` }, { transform: 'translate(0,0)' }],
+      { duration: DUR, easing: EASE });
     key.setAttribute('aria-expanded', opening);
     const after = chars.map(c => c.getBoundingClientRect());
-    const k = center(kb);
     const scale = canvasScale();
     let longest = 0;
 
+    // Text: each letter glides from where it was to where it lands. A small stagger that
+    // starts at the tapped word and spreads outward keeps it flowing, not jumpy.
     chars.forEach((c, i) => {
       const a = after[i], b = before[i];
       const dx = (b.left - a.left) / scale, dy = (b.top - a.top) / scale;
+      if (Math.abs(dx) < .5 && Math.abs(dy) < .5) return;
       const dist = Math.hypot(a.left - k.x, a.top - k.y) / scale;
-      const delay = Math.min(dist * 1.1, 900);
-      const dur = 900 + rand(0, 500);
-      const spin = rand(-200, 200);
-      const moved = Math.hypot(dx, dy) > 1;
-      const lift = rand(40, 140) * (Math.random() < .5 ? -1 : 1);
-      const kf = [
-        { transform: `translate(${dx}px, ${dy}px) rotate(0deg) scale(1)`, offset: 0 },
-        { transform: `translate(${dx * .35}px, ${dy * .35 + lift}px) rotate(${spin}deg) scale(${rand(1.5, 2.6)})`, offset: .35 },
-        { transform: `translate(${-dx * .05}px, ${-dy * .05}px) rotate(${-spin * .2}deg) scale(.85)`, offset: .75 },
-        { transform: 'translate(0,0) rotate(0deg) scale(1)', offset: 1 }
-      ];
-      if (!moved) { kf[0].transform = 'translate(0,0) rotate(0deg) scale(1)'; kf[1].transform = `translate(0, ${lift * .4}px) rotate(${spin}deg) scale(1.8)`; }
-      c.animate(kf, { duration: dur, delay, easing: 'cubic-bezier(.3,1.4,.5,1)', fill: 'backwards' });
-      longest = Math.max(longest, delay + dur);
+      const delay = Math.min(dist * 0.35, 260);
+      c.animate(
+        [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+        { duration: DUR, delay, easing: EASE, fill: 'backwards' });
+      longest = Math.max(longest, delay + DUR);
     });
-
-    key.animate([
-      { transform: 'scale(1) rotate(0)' }, { transform: 'scale(1.8) rotate(-8deg)', offset: .3 },
-      { transform: 'scale(.9) rotate(4deg)', offset: .6 }, { transform: 'scale(1) rotate(0)' }
-    ], { duration: 700, easing: 'ease-out' });
-
-    burst(kb, key.textContent);
 
     if (opening) {
-      const fr = fig.getBoundingClientRect();
-      const ox = ((k.x - fr.left) / fr.width) * 100, oy = ((k.y - fr.top) / fr.height) * 100;
+      // Photo: eases down out of the line of text, then settles.
       fig.animate([
-        { clipPath: `circle(0% at ${ox}% ${oy}%)`, transform: 'scale(.3) rotate(-14deg)', filter: 'blur(14px) saturate(3) contrast(1.4)' },
-        { clipPath: `circle(60% at ${ox}% ${oy}%)`, transform: 'scale(1.08) rotate(3deg)', filter: 'blur(2px) saturate(1.6)', offset: .6 },
-        { clipPath: `circle(150% at ${ox}% ${oy}%)`, transform: 'scale(1) rotate(0)', filter: 'none' }
-      ], { duration: 1200, delay: 150, easing: 'cubic-bezier(.2,1.2,.4,1)', fill: 'backwards' });
-      fig.querySelector('img').animate(
-        [{ transform: 'scale(1.8) rotate(8deg)' }, { transform: 'scale(1) rotate(0)' }],
-        { duration: 1600, delay: 150, easing: 'cubic-bezier(.2,.9,.3,1)', fill: 'backwards' });
+        { clipPath: 'inset(0 0 100% 0 round 20px)', opacity: 0, transform: 'translateY(-28px)' },
+        { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, transform: 'translateY(0)' }
+      ], { duration: 1500, delay: 250, easing: EASE, fill: 'backwards' });
+      longest = Math.max(longest, 1750);
+      setTimeout(() => fig.scrollIntoView({ behavior: 'smooth', block: 'center' }), 500);
+    } else {
+      // Photo: a ghost of it lifts back up into the text while the lines close the gap.
+      const ghost = fig.cloneNode(true);
+      ghost.classList.add('ghost');
+      Object.assign(ghost.style, {
+        display: 'block', position: 'fixed', margin: 0, left: figBefore.left + 'px', top: figBefore.top + 'px',
+        width: figBefore.width + 'px', height: figBefore.height + 'px', zIndex: 4, pointerEvents: 'none'
+      });
+      const gi = ghost.querySelector('img'); gi.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;';
+      document.body.append(ghost);
+      ghost.animate([
+        { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, transform: 'translateY(0)' },
+        { clipPath: 'inset(0 0 100% 0 round 20px)', opacity: 0, transform: 'translateY(-28px)' }
+      ], { duration: 1100, easing: EASE, fill: 'forwards' }).onfinish = () => ghost.remove();
+      longest = Math.max(longest, 1100);
     }
 
-    setTimeout(() => { busy = false; }, Math.min(longest, 1800));
-    if (opening) setTimeout(() => fig.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
-  }
-
-  function burst(rect, word) {
-    [...word.replace(/[^\p{L}]/gu, '')].forEach((ch, i, arr) => {
-      const s = document.createElement('span');
-      s.className = 'burst'; s.textContent = ch;
-      s.style.cssText = `left:${rect.left + scrollX + (rect.width / arr.length) * i}px; top:${rect.top + scrollY}px; font-size:${rand(22, 44)}px;`;
-      document.body.append(s);
-      const ang = rand(0, Math.PI * 2), d = rand(80, 260);
-      s.animate([
-        { transform: 'translate(0,0) rotate(0) scale(1)', opacity: 1 },
-        { transform: `translate(${Math.cos(ang) * d}px, ${Math.sin(ang) * d - 60}px) rotate(${rand(-540, 540)}deg) scale(${rand(.6, 2)})`, opacity: 0 }
-      ], { duration: rand(900, 1500), easing: 'cubic-bezier(.1,.8,.3,1)' }).onfinish = () => s.remove();
-    });
+    setTimeout(() => { busy = false; }, longest);
   }
 })();

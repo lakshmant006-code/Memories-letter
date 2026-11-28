@@ -70,6 +70,7 @@ body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; col
 .text.open .photo { display: block; }
 .text .key[aria-expanded="true"] .ul { animation: none; }
 
+.ghost { overflow: hidden; border-radius: 20px; }
 .burst { position: absolute; pointer-events: none; font-weight: 700; z-index: 5; will-change: transform, opacity; }
 
 /* ---------- Pick a word / sent ---------- */
