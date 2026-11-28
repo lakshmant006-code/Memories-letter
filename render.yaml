@@ -1,0 +1,6 @@
+# Render Blueprint: serves the repo root as a static site (no build step).
+services:
+  - type: web
+    name: memories-letter
+    runtime: static
+    staticPublishPath: .
