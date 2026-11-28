@@ -49,37 +49,75 @@
   /* ---------- Picture style ---------- */
   const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
-  // Draws the photo out of the memory's own letters, small and dense, each one in the colour of the pixel it sits on.
-  async function asciiBlob(text) {
-    const img = await loadImg(imgURL);
+  /* ---------- ASCII engine ----------
+     The photo is reduced to a grid of colours. Every cell then gets the next letter of the memory,
+     drawn thin, in that cell's colour, and sized by its brightness, so the letters themselves form the picture. */
+  const COLS = 160, W = 2000, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = Math.round(ROWS * CH);
+  const FONT = 'Inter, system-ui, -apple-system, sans-serif', BG = '#0b0b0c';
+  const lift = v => Math.min(255, 255 * Math.pow(v / 255, .78) * 1.1) | 0;
+
+  async function makeGrid(img) {
     const side = Math.min(img.naturalWidth, img.naturalHeight);
     const sx = (img.naturalWidth - side) / 2, sy = (img.naturalHeight - side) / 2;
-    const W = 1800, cols = 210, cw = W / cols, chh = cw * 1.55, rows = Math.round(W / chh);
-    // Step down in two stages so the colours are averaged, not skipped over.
-    const mid = document.createElement('canvas'); mid.width = cols * 3; mid.height = rows * 3;
-    const mctx = mid.getContext('2d'); mctx.imageSmoothingQuality = 'high';
-    mctx.drawImage(img, sx, sy, side, side, 0, 0, mid.width, mid.height);
-    const s = document.createElement('canvas'); s.width = cols; s.height = rows;
-    const sctx = s.getContext('2d', { willReadFrequently: true }); sctx.imageSmoothingQuality = 'high';
-    sctx.drawImage(mid, 0, 0, cols, rows);
-    const px = sctx.getImageData(0, 0, cols, rows).data;
+    const mid = document.createElement('canvas'); mid.width = COLS * 3; mid.height = ROWS * 3;
+    const m = mid.getContext('2d'); m.imageSmoothingQuality = 'high';
+    m.drawImage(img, sx, sy, side, side, 0, 0, mid.width, mid.height);
+    const small = document.createElement('canvas'); small.width = COLS; small.height = ROWS;
+    const s = small.getContext('2d'); s.imageSmoothingQuality = 'high';
+    s.drawImage(mid, 0, 0, COLS, ROWS);
+    return small;
+  }
+  async function gridFromURL(url) {
+    const img = await loadImg(url);
+    const c = document.createElement('canvas'); c.width = COLS; c.height = ROWS;
+    c.getContext('2d').drawImage(img, 0, 0, COLS, ROWS);
+    return c;
+  }
+  function cellsFrom(small, text) {
+    const px = small.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, COLS, ROWS).data;
     const letters = [...text.replace(/\s+/g, '')];
     const chars = letters.length ? letters : [...'memory'];
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = Math.round(rows * chh);
-    const o = cv.getContext('2d');
-    o.fillStyle = '#0b0b0c'; o.fillRect(0, 0, cv.width, cv.height);
-    o.textAlign = 'center'; o.textBaseline = 'middle';
-    o.font = `600 ${Math.round(chh * 0.98)}px Inter, system-ui, sans-serif`;
-    let n = 0;
-    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-      const i = (y * cols + x) * 4;
-      let r = px[i], g = px[i + 1], bl = px[i + 2];
-      if (Math.max(r, g, bl) < 14) { n++; continue; }           // true black stays empty
-      const lift = v => Math.min(255, 255 * Math.pow(v / 255, .78) * 1.08) | 0;   // lift shadows a little so detail shows
-      o.fillStyle = `rgb(${lift(r)},${lift(g)},${lift(bl)})`;
-      o.fillText(chars[n++ % chars.length], x * cw + cw / 2, y * chh + chh / 2);
+    const cells = []; let n = 0;
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      const i = (y * COLS + x) * 4, r = px[i], g = px[i + 1], b = px[i + 2];
+      if (Math.max(r, g, b) < 14) continue;                       // true black stays empty
+      cells.push({ x: x * CW + CW / 2, y: y * CH + CH / 2, l: (.2126 * r + .7152 * g + .0722 * b) / 255,
+        col: `rgb(${lift(r)},${lift(g)},${lift(b)})`, ch: chars[n++ % chars.length], start: 0 });
     }
-    return await new Promise(res => cv.toBlob(res, 'image/png'));
+    return cells;
+  }
+  function drawCell(o, c, k, a) {
+    o.font = `300 ${Math.max(4, Math.round(CH * (.5 + .55 * c.l) * k))}px ${FONT}`;
+    o.globalAlpha = a; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y);
+  }
+  function prep(canvas) {
+    const o = canvas.getContext('2d');
+    o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(0, 0, canvas.width, canvas.height);
+    o.textAlign = 'center'; o.textBaseline = 'middle'; return o;
+  }
+  function renderFull(cells) {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const o = prep(cv); for (const c of cells) drawCell(o, c, 1, 1); o.globalAlpha = 1; return cv;
+  }
+  // The viewer watches the picture being written, letter by letter, in reading order.
+  function playLive(cv, cells, alive) {
+    const o = prep(cv), total = cells.length, TOTAL = 6000, DUR = 320;
+    cells.forEach((c, i) => { c.start = i / total * TOTAL; });
+    if (reduce) { o.drawImage(renderFull(cells), 0, 0); return; }
+    let next = 0; const active = [], t0 = performance.now();
+    (function step(now) {
+      if (!alive()) return;
+      const t = now - t0;
+      while (next < total && cells[next].start <= t) active.push(cells[next++]);
+      for (let i = active.length - 1; i >= 0; i--) {
+        const c = active[i], p = Math.min(1, (t - c.start) / DUR), e = 1 - Math.pow(1 - p, 3);
+        drawCell(o, c, .3 + .7 * e, .25 + .75 * e);
+        if (p >= 1) { active[i] = active[active.length - 1]; active.pop(); }
+      }
+      o.globalAlpha = 1;
+      if (next < total || active.length) requestAnimationFrame(step);
+      else o.drawImage(renderFull(cells), 0, 0);                 // settle on the exact final picture
+    })(t0);
   }
 
   let renderToken = 0, art = null;   // art = the ASCII version { url, blob }
@@ -88,8 +126,10 @@
     const token = ++renderToken;
     let next = null;
     if (mode !== 'photo') {
-      const blob = await asciiBlob(note.value);
-      next = { url: URL.createObjectURL(blob), blob };
+      try { await document.fonts.load(`300 20px ${FONT}`); } catch (e) {}
+      const small = await makeGrid(await loadImg(imgURL));
+      const blob = await new Promise(res => renderFull(cellsFrom(small, note.value)).toBlob(res, 'image/png'));
+      next = { url: URL.createObjectURL(blob), blob, small };
     }
     if (token !== renderToken) { if (next) URL.revokeObjectURL(next.url); return; }
     if (art) URL.revokeObjectURL(art.url);
@@ -186,16 +226,12 @@
     if (chosen < 0) return;
     await capsReady;
     if (!(caps?.db && caps?.assets)) { // running outside Claude (or not an editor): just preview
-      renderLetter(note.value.trim(), chosen, { photo: imgURL, ascii: art?.url }, mode); show(letter); return;
+      renderLetter(note.value.trim(), chosen, { small: art.small }, 'live'); show(letter); return;
     }
     send.disabled = true; sendText.textContent = 'sending…'; pickError.hidden = true;
     try {
-      const doc = { note: note.value.trim(), wordIndex: chosen, mode, created: new Date().toISOString() };
-      if (mode === 'ascii') doc.imageId = (await caps.assets.upload(art.blob)).id;
-      else {
-        doc.imageId = (await caps.assets.upload(await shrink(imgFile))).id;
-        if (mode === 'both') doc.asciiId = (await caps.assets.upload(art.blob)).id;
-      }
+      const gridBlob = await new Promise(r => art.small.toBlob(r, 'image/png'));
+      const doc = { note: note.value.trim(), wordIndex: chosen, mode: 'live', gridId: (await caps.assets.upload(gridBlob)).id, created: new Date().toISOString() };
       const id = newId();
       await caps.db.collection('letters').doc(id).set(doc);
       link.value = SHARE_BASE + '#to-' + id;
@@ -216,31 +252,61 @@
   openIt.addEventListener('click', () => { location.hash = link.value.split('#')[1]; });
 
   /* ---------- 4. The letter (what the friend sees) ---------- */
-  function renderLetter(text, wordIndex, src, kind) { // src = { photo, ascii }
+  function renderLetter(text, wordIndex, src, kind) { // kind: 'live' (drawn in letters as it opens) | older 'photo' / 'ascii' / 'both'
     letter.classList.remove('open');
     const words = renderText(letter, text);
     const key = words[wordIndex];
     if (!key) return;
     key.classList.add('key');
     key.tabIndex = 0; key.setAttribute('role', 'button'); key.setAttribute('aria-expanded', 'false');
-    key.setAttribute('aria-label', key.textContent + ' — open the photo');
+    key.setAttribute('aria-label', key.textContent + ' \u2014 open the picture');
     key.append(makeUnderline());
     const fig = document.createElement('figure');
-    fig.className = 'photo' + (kind === 'ascii' ? ' ascii' : '') + (kind === 'both' ? ' both' : '');
-    const im = document.createElement('img'); im.alt = 'The memory'; im.src = kind === 'ascii' ? src.ascii : src.photo;
-    fig.append(im);
-    if (kind === 'both' && src.ascii) {
-      const ai = document.createElement('img'); ai.className = 'a-img'; ai.alt = 'The memory, drawn in letters'; ai.src = src.ascii;
-      const sw = document.createElement('button'); sw.type = 'button'; sw.className = 'swap'; sw.textContent = 'see it in letters';
-      sw.addEventListener('click', () => {
-        const on = fig.classList.toggle('show-ascii');
-        sw.textContent = on ? 'see the photo' : 'see it in letters';
-      });
-      fig.append(ai, sw);
+    fig.className = 'photo' + (kind === 'ascii' || kind === 'live' ? ' ascii' : '') + (kind === 'both' ? ' both' : '');
+    if (kind === 'live') buildLive(fig, text, src);
+    else {
+      const im = document.createElement('img'); im.alt = 'The memory'; im.src = kind === 'ascii' ? src.ascii : src.photo;
+      fig.append(im);
+      if (kind === 'both' && src.ascii) {
+        const ai = document.createElement('img'); ai.className = 'a-img'; ai.alt = 'The memory, drawn in letters'; ai.src = src.ascii;
+        const sw = document.createElement('button'); sw.type = 'button'; sw.className = 'swap'; sw.textContent = 'see it in letters';
+        sw.addEventListener('click', () => { const on = fig.classList.toggle('show-ascii'); sw.textContent = on ? 'see the photo' : 'see it in letters'; });
+        fig.append(ai, sw);
+      }
     }
     key.after(fig); // hidden until opened; display:block splits the paragraph around it
     key.addEventListener('click', () => toggle(key, fig));
     key.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(key, fig); } });
+  }
+
+  function buildLive(fig, text, src) {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.style.aspectRatio = `${W} / ${H}`;
+    cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'The memory, drawn with its own letters');
+    prep(cv);
+    let cells = null, token = 0;
+    const ready = async () => {
+      if (cells) return cells;
+      try { await document.fonts.load(`300 20px ${FONT}`); } catch (e) {}
+      cells = cellsFrom(src.small || await gridFromURL(src.gridURL), text);
+      return cells;
+    };
+    fig._start = async () => {          // called each time the picture opens: it writes itself again
+      const my = ++token;
+      await ready();
+      if (my === token) playLive(cv, cells, () => my === token);
+    };
+    fig._stop = () => { token++; };
+    const sv = document.createElement('button');
+    sv.type = 'button'; sv.className = 'swap'; sv.textContent = 'save image'; sv.hidden = true;
+    capsReady.then(() => { sv.hidden = !downloads; });
+    sv.addEventListener('click', async () => {
+      try {
+        await ready();
+        const blob = await new Promise(r => renderFull(cells).toBlob(r, 'image/png'));
+        await downloads.save({ filename: 'a-memory.png', data: blob });
+      } catch (e) { /* declined or unavailable */ }
+    });
+    fig.append(cv, sv);
   }
 
   async function openShared(id) {
@@ -252,7 +318,8 @@
       const snap = await caps.db.collection('letters').doc(id).get();
       const d = snap.exists && snap.data();
       if (!d) { letter.textContent = 'This letter could not be found.'; return; }
-      const blob = id => '/_blob/' + encodeURIComponent(String(id));
+      const blob = bid => '/_blob/' + encodeURIComponent(String(bid));
+      if (d.mode === 'live' && d.gridId) { renderLetter(String(d.note), Number(d.wordIndex), { gridURL: blob(d.gridId) }, 'live'); return; }
       const kind = d.mode === 'ascii' ? 'ascii' : d.mode === 'both' ? 'both' : 'photo';
       renderLetter(String(d.note), Number(d.wordIndex), { photo: blob(d.imageId), ascii: kind === 'ascii' ? blob(d.imageId) : d.asciiId ? blob(d.asciiId) : null }, kind);
     } catch (e) { letter.textContent = 'This letter could not be opened.'; }
@@ -319,6 +386,7 @@
         { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, transform: 'translateY(0)' }
       ], { duration: 1500, delay: 250, easing: EASE, fill: 'backwards' });
       longest = Math.max(longest, 1750);
+      if (fig._start) setTimeout(() => fig._start(), 900);
       setTimeout(() => fig.scrollIntoView({ behavior: 'smooth', block: 'center' }), 500);
     } else {
       // Photo: a ghost of it lifts back up into the text while the lines close the gap.
@@ -328,8 +396,17 @@
         display: 'block', position: 'fixed', margin: 0, left: figBefore.left + 'px', top: figBefore.top + 'px',
         width: figBefore.width + 'px', height: figBefore.height + 'px', zIndex: 4, pointerEvents: 'none'
       });
-      const vis = fig.classList.contains('show-ascii') ? fig.querySelector('.a-img') : fig.querySelector('img');
-      const gi = vis.cloneNode(); gi.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;opacity:1;position:static;';
+      const cvs = fig.querySelector('canvas');
+      let gi;
+      if (cvs) {
+        gi = document.createElement('canvas'); gi.width = 700; gi.height = Math.round(700 * cvs.height / cvs.width);
+        gi.getContext('2d').drawImage(cvs, 0, 0, gi.width, gi.height);
+        gi.style.cssText = 'display:block;width:100%;height:100%;';
+        fig._stop && fig._stop();
+      } else {
+        const vis = fig.classList.contains('show-ascii') ? fig.querySelector('.a-img') : fig.querySelector('img');
+        gi = vis.cloneNode(); gi.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;opacity:1;position:static;';
+      }
       ghost.replaceChildren(gi); ghost.style.background = getComputedStyle(fig).backgroundColor;
       document.body.append(ghost);
       ghost.animate([
