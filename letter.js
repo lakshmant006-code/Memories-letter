@@ -57,16 +57,16 @@
   const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
   /* ---------- ASCII engine ----------
-     The photo is reduced to a grid of colours. Every cell then gets the next letter of the memory,
-     drawn thin, in that cell's colour, and sized by its brightness, so the letters themselves form the picture. */
-  const COLS = 160, W = 2000, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = Math.round(ROWS * CH);
+     The memory (a quote, a poem) is laid out as readable lines of text. Every letter sits on one cell of the photo,
+     takes that cell's colour and is sized by its brightness, so the lines of words form the picture. */
+  const COLS = 48, W = 2000, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = Math.round(ROWS * CH);
   const FONT = 'Inter, system-ui, -apple-system, sans-serif', BG = '#0b0b0c';
-  const lift = v => Math.min(255, 255 * Math.pow(v / 255, .78) * 1.1) | 0;
+  const lift = v => Math.min(255, 70 + 185 * Math.pow(v / 255, .8)) | 0;     // keep shadows readable
 
   async function makeGrid(img) {
     const side = Math.min(img.naturalWidth, img.naturalHeight);
     const sx = (img.naturalWidth - side) / 2, sy = (img.naturalHeight - side) / 2;
-    const mid = document.createElement('canvas'); mid.width = COLS * 3; mid.height = ROWS * 3;
+    const mid = document.createElement('canvas'); mid.width = COLS * 4; mid.height = ROWS * 4;
     const m = mid.getContext('2d'); m.imageSmoothingQuality = 'high';
     m.drawImage(img, sx, sy, side, side, 0, 0, mid.width, mid.height);
     const small = document.createElement('canvas'); small.width = COLS; small.height = ROWS;
@@ -77,28 +77,44 @@
   async function gridFromURL(url) {
     const img = await loadImg(url);
     const c = document.createElement('canvas'); c.width = COLS; c.height = ROWS;
-    c.getContext('2d').drawImage(img, 0, 0, COLS, ROWS);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, COLS, ROWS);
     return c;
+  }
+  // Word-wrap the memory into ROWS lines of COLS characters, repeating it (with a dash between rounds) to fill the picture.
+  function layoutText(text) {
+    let words = text.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) words = ['memory'];
+    const tokens = [...words, '\u2014'];
+    const out = []; let ti = 0, rest = null;
+    for (let r = 0; r < ROWS; r++) {
+      let col = 0; const row = [];
+      for (;;) {
+        let w = rest ?? tokens[ti % tokens.length], fromRest = rest !== null;
+        if (w.length > COLS) { if (col === 0) { row.push(...w.slice(0, COLS)); rest = w.slice(COLS); col = COLS; } break; }
+        if (col + (col ? 1 : 0) + w.length > COLS) break;
+        if (col) { row.push(' '); col++; }
+        row.push(...w); col += w.length;
+        if (fromRest) rest = null; else ti++;
+      }
+      while (row.length < COLS) row.push(' ');
+      out.push(...row);
+    }
+    return out;
   }
   function cellsFrom(small, text) {
     const px = small.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, COLS, ROWS).data;
-    const letters = [...text.replace(/\s+/g, '')];
-    const chars = letters.length ? letters : [...'memory'];
-    const cells = []; let n = 0;
+    const glyphs = layoutText(text), cells = [];
     for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-      const i = (y * COLS + x) * 4, r = px[i], g = px[i + 1], b = px[i + 2];
-      if (Math.max(r, g, b) < 14) continue;                       // true black stays empty
-      cells.push({ x: x * CW + CW / 2, y: y * CH + CH / 2, l: (.2126 * r + .7152 * g + .0722 * b) / 255,
-        col: `rgb(${lift(r)},${lift(g)},${lift(b)})`, ch: chars[n++ % chars.length], start: 0 });
+      const k = y * COLS + x, i = k * 4, r = px[i], g = px[i + 1], b = px[i + 2], gl = glyphs[k], filler = gl === ' ';
+      cells.push({ x: x * CW + CW / 2, y: y * CH + CH / 2, l: (.2126 * r + .7152 * g + .0722 * b) / 255, filler,
+        col: `rgb(${lift(r)},${lift(g)},${lift(b)})`, ch: filler ? '\u00b7' : gl });
     }
     return cells;
   }
-  function drawCell(o, c, k, a, glyph) {
-    o.font = `300 ${Math.max(4, Math.round(CH * (.5 + .55 * c.l) * k))}px ${FONT}`;
-    o.globalAlpha = a; o.fillStyle = c.col; o.fillText(glyph || c.ch, c.x, c.y);
+  function drawCell(o, c) {
+    o.font = `400 ${Math.round(CH * .86 * (.82 + .18 * c.l))}px ${FONT}`;
+    o.globalAlpha = c.filler ? .55 : 1; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y);
   }
-  const wrongGlyph = pool => pool[Math.random() * pool.length | 0];
-  const clearCell = (o, c) => { o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(c.x - CW / 2, c.y - CH / 2, CW, CH); };
   function prep(canvas) {
     const o = canvas.getContext('2d');
     o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(0, 0, canvas.width, canvas.height);
@@ -106,35 +122,34 @@
   }
   function renderFull(cells) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const o = prep(cv); for (const c of cells) drawCell(o, c, 1, 1); o.globalAlpha = 1; return cv;
+    const o = prep(cv); for (const c of cells) drawCell(o, c); o.globalAlpha = 1; return cv;
   }
-  // The viewer watches the picture being written, letter by letter, in reading order (about 2 seconds).
+  const easeInOut = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+  // The lines write themselves in, left to right, each line a little after the one above, rising gently into place.
   function playLive(cv, cells, alive) {
-    const o = prep(cv), total = cells.length, TOTAL = 2000, DUR = 300;
-    const chars0 = [...new Set(cells.map(c => c.ch))];
-    cells.forEach((c, i) => { c.start = i / total * TOTAL; c.stage = 0; });
-    if (reduce) { o.drawImage(renderFull(cells), 0, 0); return; }
-    let next = 0; const active = [], t0 = performance.now();
+    const o = prep(cv), full = renderFull(cells);
+    if (reduce) { o.drawImage(full, 0, 0); return; }
+    const STEP = 60, DUR = 1100, END = (ROWS - 1) * STEP + DUR, t0 = performance.now(), EDGE = W * .1;
     (function step(now) {
       if (!alive()) return;
       const t = now - t0;
-      while (next < total && cells[next].start <= t) active.push(cells[next++]);
-      // Each letter is drawn in three quick steps (small and faint, bigger, final) to stay smooth on phones.
-      for (let i = active.length - 1; i >= 0; i--) {
-        const c = active[i], p = (t - c.start) / DUR;
-        // wrong glyph, then another, then the right one: each cell scrambles and settles
-        if (c.stage === 0) { drawCell(o, c, .5, .5, wrongGlyph(chars0)); c.stage = 1; }
-        else if (c.stage === 1 && p >= .35) { clearCell(o, c); drawCell(o, c, .95, .8, wrongGlyph(chars0)); c.stage = 2; }
-        else if (c.stage === 2 && p >= .75) { clearCell(o, c); drawCell(o, c, 1, 1); active[i] = active[active.length - 1]; active.pop(); }
+      for (let r = 0; r < ROWS; r++) {
+        const p = (t - r * STEP) / DUR; if (p <= 0) break; if (p >= 1.02) continue;
+        const e = easeInOut(Math.min(1, p)), y = r * CH, x1 = W * e, rise = (1 - e) * CH * .35;
+        o.save(); o.beginPath(); o.rect(0, y, W, CH); o.clip();
+        o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(0, y, W, CH);
+        if (x1 > 0) o.drawImage(full, 0, y, x1, CH, 0, y + rise, x1, CH);
+        const ex = Math.min(EDGE, W - x1);
+        if (ex > 0 && p < 1) { o.globalAlpha = .35; o.drawImage(full, x1, y, ex, CH, x1, y + rise * 1.6, ex, CH); }
+        o.restore();
       }
       o.globalAlpha = 1;
-      if (next < total || active.length) requestAnimationFrame(step);
-      else o.drawImage(renderFull(cells), 0, 0);                 // settle on the exact final picture
+      if (t < END + 60) requestAnimationFrame(step); else o.drawImage(full, 0, 0);
     })(t0);
   }
 
   /* ---------- Share by link (no server): the letter travels inside the link itself ---------- */
-  const SC = 96, SR = 60;              // the shared colour map: small enough to fit in a link
+  const SC = 48, SR = 30;              // the shared colour map: tiny, so the link stays short
   const toB64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
   const fromB64 = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
   async function pipe(bytes, stream) {
@@ -147,7 +162,7 @@
     const px = x.getImageData(0, 0, SC, SR).data, n = SC * SR;
     const grid = new Uint8Array(Math.ceil(n * 1.5));        // 4 bits per colour channel
     for (let i = 0, k = 0; i < n; i++) for (let ch = 0; ch < 3; ch++, k++) { const v = px[i * 4 + ch] >> 4; grid[k >> 1] |= (k & 1) ? v : v << 4; }
-    const meta = new TextEncoder().encode(JSON.stringify({ n: text, w: wordIndex }));
+    const meta = new TextEncoder().encode(JSON.stringify({ n: text, w: wordIndex, c: SC, r: SR }));
     const all = new Uint8Array(2 + meta.length + grid.length);
     all[0] = meta.length >> 8; all[1] = meta.length & 255; all.set(meta, 2); all.set(grid, 2 + meta.length);
     if (window.CompressionStream) return 'z' + toB64(await pipe(all, new CompressionStream('deflate-raw')));
@@ -157,9 +172,10 @@
     let bytes = fromB64(str.slice(1));
     if (str[0] === 'z') bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
     const ml = (bytes[0] << 8) | bytes[1], meta = JSON.parse(new TextDecoder().decode(bytes.subarray(2, 2 + ml))), grid = bytes.subarray(2 + ml);
-    const small = document.createElement('canvas'); small.width = SC; small.height = SR;
-    const sx = small.getContext('2d'), img = sx.createImageData(SC, SR);
-    for (let i = 0, k = 0; i < SC * SR; i++) { for (let ch = 0; ch < 3; ch++, k++) { const v = (k & 1) ? grid[k >> 1] & 15 : grid[k >> 1] >> 4; img.data[i * 4 + ch] = v * 17; } img.data[i * 4 + 3] = 255; }
+    const dc = meta.c || 96, dr = meta.r || 60;       // links made earlier used a bigger map
+    const small = document.createElement('canvas'); small.width = dc; small.height = dr;
+    const sx = small.getContext('2d'), img = sx.createImageData(dc, dr);
+    for (let i = 0, k = 0; i < dc * dr; i++) { for (let ch = 0; ch < 3; ch++, k++) { const v = (k & 1) ? grid[k >> 1] & 15 : grid[k >> 1] >> 4; img.data[i * 4 + ch] = v * 17; } img.data[i * 4 + 3] = 255; }
     sx.putImageData(img, 0, 0);
     const up = document.createElement('canvas'); up.width = COLS; up.height = ROWS;
     const ux = up.getContext('2d'); ux.imageSmoothingQuality = 'high'; ux.drawImage(small, 0, 0, COLS, ROWS);
@@ -208,7 +224,7 @@
     out = art ? { url: art.url, blob: art.blob, ascii: true } : { url: imgURL, blob: null, ascii: false };
     previewImg.src = out.url; thumb.src = out.url; thumb.hidden = false;
     previewBox.classList.toggle('ascii', !!art);
-    modeHint.textContent = art ? 'Your photo is rebuilt from your memory\u2019s own letters, thin and in true colour. Your friend watches it being written.'
+    modeHint.textContent = art ? 'Your memory is set as lines of text, coloured from your photo, so your friend can read it while the picture appears.'
       : 'Your friend gets your normal photo.';
     modeHint.hidden = false;
     if (downloads) save.hidden = false;
@@ -431,55 +447,22 @@
   addEventListener('hashchange', route);
   route();
 
-  /* ---------- Scramble-and-settle letters ----------
-     Every letter starts as a wrong glyph, jittering (tilted, bigger, smaller), and then snaps to the right one,
-     settling in a wave that runs through the text. Glyph widths are locked first so nothing reflows. */
-  const GLYPHS = 'abcdefghijklmnopqrstuvwxyz0123456789&?#*~=+';
-  const rnd = (a, b) => a + Math.random() * (b - a);
-  const isWord = ch => /[\p{L}\p{N}]/u.test(ch);
-  function lockWidths(chars) {
-    const sc = $('canvas').getBoundingClientRect().width / $('canvas').offsetWidth || 1;
-    const w = chars.map(c => c.getBoundingClientRect().width / sc);
-    chars.forEach((c, i) => { c.style.width = w[i] + 'px'; c.style.textAlign = 'center'; });
-  }
-  const unlock = c => { c.style.width = ''; c.style.textAlign = ''; c.style.rotate = ''; c.style.scale = ''; c.style.opacity = ''; };
-  // items: [{ el, delay }]; every el holds its final glyph in textContent.
-  // A wave of chaos runs through the text: a letter scrambles when the wave reaches it, then settles.
-  function scramble(items, hide) {
-    items.forEach(it => { it.final = it.el.textContent; it.word = isWord(it.final); it.last = 0; it.done = false; it.started = false; it.settle = it.delay + 320; it.end = it.settle + 200; });
-    const run = items.filter(it => it.word);
-    items.filter(it => !it.word).forEach(it => { it.done = true; unlock(it.el); if (hide) it.el.style.opacity = ''; });
-    if (hide) run.forEach(it => { it.el.style.opacity = '0'; });
-    const t0 = performance.now();
-    (function tick(now) {
-      const t = now - t0; let alive = false;
-      for (const it of run) {
-        if (it.done) continue;
-        alive = true;
-        if (t < it.delay) continue;                 // the wave has not reached this letter yet
-        if (!it.started) { it.started = true; it.el.style.opacity = ''; }
-        if (t >= it.end) { it.el.textContent = it.final; unlock(it.el); it.done = true; continue; }
-        if (t >= it.settle) {                       // right glyph, still shaking a little
-          const k = 1 - (t - it.settle) / (it.end - it.settle);
-          it.el.textContent = it.final; it.el.style.rotate = rnd(-6, 6) * k + 'deg'; it.el.style.scale = 1 + rnd(-.1, .1) * k;
-        } else if (now - it.last > 55) {            // wrong glyph, tilted and resized
-          it.last = now;
-          const g = GLYPHS[Math.random() * GLYPHS.length | 0];
-          it.el.textContent = it.final === it.final.toUpperCase() && it.final !== it.final.toLowerCase() ? g.toUpperCase() : g;
-          it.el.style.rotate = rnd(-12, 12) + 'deg'; it.el.style.scale = rnd(.85, 1.25);
-        }
-      }
-      if (alive) requestAnimationFrame(tick);
-    })(t0);
-  }
-  // The letter writes itself in when it first appears.
+  /* ---------- Smooth kinetic text ----------
+     The letter writes itself in: every letter rises a little and fades up, one after another in reading order. */
   function intro() {
     if (reduce || letter.hidden) return;
     const chars = [...letter.querySelectorAll('.c')];
     if (!chars.length) return;
-    lockWidths(chars);
-    const spread = Math.min(1100, chars.length * 6);
-    scramble(chars.map((el, i) => ({ el, delay: i / Math.max(1, chars.length - 1) * spread })), true);
+    const spread = Math.min(1500, chars.length * 7);
+    chars.forEach((c, i) => c.animate(
+      [{ opacity: 0, transform: 'translateY(.45em)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 900, delay: i / Math.max(1, chars.length - 1) * spread, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' }));
+    // the underline draws in just after its word has appeared
+    const key = letter.querySelector('.key'), ul = key && key.querySelector(':scope > .ul');
+    if (ul) {
+      const at = chars.indexOf(key.querySelector('.c')) / Math.max(1, chars.length - 1) * spread + 700;
+      ul.animate([{ opacity: 0, clipPath: 'inset(0 100% 0 0)' }, { opacity: 1, clipPath: 'inset(0 0 0 0)' }], { duration: 600, delay: at, easing: 'cubic-bezier(.65, 0, .35, 1)', fill: 'backwards' });
+    }
   }
 
   /* ---------- Smooth open / close (FLIP per letter) ---------- */
@@ -497,7 +480,6 @@
 
     const chars = [...letter.querySelectorAll('.c')];
     const before = chars.map(c => c.getBoundingClientRect());
-    if (!reduce) lockWidths(chars);       // so swapping glyphs can't reflow the text
     const figBefore = fig.getBoundingClientRect();
     const kb = key.getBoundingClientRect();
     const k = center(kb);
@@ -519,7 +501,6 @@
     const movers = chars.map((c, i) => i).filter(i => Math.hypot(before[i].left - after[i].left, before[i].top - after[i].top) / scale >= .5);
     const rank = new Map(movers.map((i, n) => [i, n]));
     const spread = Math.min(1400, movers.length * 14);
-    const scrambleItems = [];
     chars.forEach((c, i) => {
       if (!rank.has(i)) return;
       const a = after[i], b = before[i];
@@ -528,11 +509,8 @@
       c.animate(
         [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
         { duration: DUR, delay, easing: EASE, fill: 'backwards' });
-      scrambleItems.push({ el: c, delay: delay * 0.8 });
       longest = Math.max(longest, delay + DUR);
     });
-    chars.forEach((c, i) => { if (!rank.has(i)) unlock(c); });
-    scramble(scrambleItems);
 
     if (opening) {
       // Photo: eases down out of the line of text, then settles.
