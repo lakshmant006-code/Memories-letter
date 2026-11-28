@@ -535,11 +535,13 @@
       }
       ghost.replaceChildren(gi); ghost.style.background = getComputedStyle(fig).backgroundColor;
       document.body.append(ghost);
-      // the picture rolls up like a blind: its bottom edge rises while the lines below follow it up
+      // the picture travels up and shrinks into the underlined word, and disappears there
+      const dx = (kb.left + kb.width / 2) - (figBefore.left + figBefore.width / 2);
+      const dy = (kb.top + kb.height / 2) - (figBefore.top + figBefore.height / 2);
       ghost.animate([
-        { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, offset: 0 },
-        { clipPath: 'inset(0 0 55% 0 round 20px)', opacity: 1, offset: .6 },
-        { clipPath: 'inset(0 0 100% 0 round 20px)', opacity: 0, offset: 1 }
+        { transform: 'translate(0, 0) scale(1)', opacity: 1, offset: 0 },
+        { transform: `translate(${dx * .72}px, ${dy * .72}px) scale(.4)`, opacity: 1, offset: .72 },
+        { transform: `translate(${dx}px, ${dy}px) scale(.02)`, opacity: 0, offset: 1 }
       ], { duration: 1300, easing: EASE, fill: 'forwards' }).onfinish = () => ghost.remove();
       longest = Math.max(longest, 1300);
       // if the page is now shorter than where the reader is scrolled, glide up to the new end instead of snapping
