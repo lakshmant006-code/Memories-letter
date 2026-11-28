@@ -93,10 +93,12 @@
     }
     return cells;
   }
-  function drawCell(o, c, k, a) {
+  function drawCell(o, c, k, a, glyph) {
     o.font = `300 ${Math.max(4, Math.round(CH * (.5 + .55 * c.l) * k))}px ${FONT}`;
-    o.globalAlpha = a; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y);
+    o.globalAlpha = a; o.fillStyle = c.col; o.fillText(glyph || c.ch, c.x, c.y);
   }
+  const wrongGlyph = pool => pool[Math.random() * pool.length | 0];
+  const clearCell = (o, c) => { o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(c.x - CW / 2, c.y - CH / 2, CW, CH); };
   function prep(canvas) {
     const o = canvas.getContext('2d');
     o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(0, 0, canvas.width, canvas.height);
@@ -108,7 +110,8 @@
   }
   // The viewer watches the picture being written, letter by letter, in reading order (about 2 seconds).
   function playLive(cv, cells, alive) {
-    const o = prep(cv), total = cells.length, TOTAL = 2000, DUR = 260;
+    const o = prep(cv), total = cells.length, TOTAL = 2000, DUR = 300;
+    const chars0 = [...new Set(cells.map(c => c.ch))];
     cells.forEach((c, i) => { c.start = i / total * TOTAL; c.stage = 0; });
     if (reduce) { o.drawImage(renderFull(cells), 0, 0); return; }
     let next = 0; const active = [], t0 = performance.now();
@@ -119,9 +122,10 @@
       // Each letter is drawn in three quick steps (small and faint, bigger, final) to stay smooth on phones.
       for (let i = active.length - 1; i >= 0; i--) {
         const c = active[i], p = (t - c.start) / DUR;
-        if (c.stage === 0) { drawCell(o, c, .45, .4); c.stage = 1; }
-        else if (c.stage === 1 && p >= .4) { drawCell(o, c, .8, .75); c.stage = 2; }
-        else if (c.stage === 2 && p >= .8) { drawCell(o, c, 1, 1); active[i] = active[active.length - 1]; active.pop(); }
+        // wrong glyph, then another, then the right one: each cell scrambles and settles
+        if (c.stage === 0) { drawCell(o, c, .5, .5, wrongGlyph(chars0)); c.stage = 1; }
+        else if (c.stage === 1 && p >= .35) { clearCell(o, c); drawCell(o, c, .95, .8, wrongGlyph(chars0)); c.stage = 2; }
+        else if (c.stage === 2 && p >= .75) { clearCell(o, c); drawCell(o, c, 1, 1); active[i] = active[active.length - 1]; active.pop(); }
       }
       o.globalAlpha = 1;
       if (next < total || active.length) requestAnimationFrame(step);
@@ -369,6 +373,7 @@
     key.after(fig); // hidden until opened; display:block splits the paragraph around it
     key.addEventListener('click', () => toggle(key, fig));
     key.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(key, fig); } });
+    requestAnimationFrame(intro);
   }
 
   function buildLive(fig, text, src) {
@@ -426,6 +431,57 @@
   addEventListener('hashchange', route);
   route();
 
+  /* ---------- Scramble-and-settle letters ----------
+     Every letter starts as a wrong glyph, jittering (tilted, bigger, smaller), and then snaps to the right one,
+     settling in a wave that runs through the text. Glyph widths are locked first so nothing reflows. */
+  const GLYPHS = 'abcdefghijklmnopqrstuvwxyz0123456789&?#*~=+';
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const isWord = ch => /[\p{L}\p{N}]/u.test(ch);
+  function lockWidths(chars) {
+    const sc = $('canvas').getBoundingClientRect().width / $('canvas').offsetWidth || 1;
+    const w = chars.map(c => c.getBoundingClientRect().width / sc);
+    chars.forEach((c, i) => { c.style.width = w[i] + 'px'; c.style.textAlign = 'center'; });
+  }
+  const unlock = c => { c.style.width = ''; c.style.textAlign = ''; c.style.rotate = ''; c.style.scale = ''; c.style.opacity = ''; };
+  // items: [{ el, delay }]; every el holds its final glyph in textContent.
+  // A wave of chaos runs through the text: a letter scrambles when the wave reaches it, then settles.
+  function scramble(items, hide) {
+    items.forEach(it => { it.final = it.el.textContent; it.word = isWord(it.final); it.last = 0; it.done = false; it.started = false; it.settle = it.delay + 320; it.end = it.settle + 200; });
+    const run = items.filter(it => it.word);
+    items.filter(it => !it.word).forEach(it => { it.done = true; unlock(it.el); if (hide) it.el.style.opacity = ''; });
+    if (hide) run.forEach(it => { it.el.style.opacity = '0'; });
+    const t0 = performance.now();
+    (function tick(now) {
+      const t = now - t0; let alive = false;
+      for (const it of run) {
+        if (it.done) continue;
+        alive = true;
+        if (t < it.delay) continue;                 // the wave has not reached this letter yet
+        if (!it.started) { it.started = true; it.el.style.opacity = ''; }
+        if (t >= it.end) { it.el.textContent = it.final; unlock(it.el); it.done = true; continue; }
+        if (t >= it.settle) {                       // right glyph, still shaking a little
+          const k = 1 - (t - it.settle) / (it.end - it.settle);
+          it.el.textContent = it.final; it.el.style.rotate = rnd(-6, 6) * k + 'deg'; it.el.style.scale = 1 + rnd(-.1, .1) * k;
+        } else if (now - it.last > 55) {            // wrong glyph, tilted and resized
+          it.last = now;
+          const g = GLYPHS[Math.random() * GLYPHS.length | 0];
+          it.el.textContent = it.final === it.final.toUpperCase() && it.final !== it.final.toLowerCase() ? g.toUpperCase() : g;
+          it.el.style.rotate = rnd(-12, 12) + 'deg'; it.el.style.scale = rnd(.85, 1.25);
+        }
+      }
+      if (alive) requestAnimationFrame(tick);
+    })(t0);
+  }
+  // The letter writes itself in when it first appears.
+  function intro() {
+    if (reduce || letter.hidden) return;
+    const chars = [...letter.querySelectorAll('.c')];
+    if (!chars.length) return;
+    lockWidths(chars);
+    const spread = Math.min(1100, chars.length * 6);
+    scramble(chars.map((el, i) => ({ el, delay: i / Math.max(1, chars.length - 1) * spread })), true);
+  }
+
   /* ---------- Smooth open / close (FLIP per letter) ---------- */
   let busy = false;
   const EASE = 'cubic-bezier(.65, 0, .35, 1)';           // ease-in-out
@@ -441,6 +497,7 @@
 
     const chars = [...letter.querySelectorAll('.c')];
     const before = chars.map(c => c.getBoundingClientRect());
+    if (!reduce) lockWidths(chars);       // so swapping glyphs can't reflow the text
     const figBefore = fig.getBoundingClientRect();
     const kb = key.getBoundingClientRect();
     const k = center(kb);
@@ -462,6 +519,7 @@
     const movers = chars.map((c, i) => i).filter(i => Math.hypot(before[i].left - after[i].left, before[i].top - after[i].top) / scale >= .5);
     const rank = new Map(movers.map((i, n) => [i, n]));
     const spread = Math.min(1400, movers.length * 14);
+    const scrambleItems = [];
     chars.forEach((c, i) => {
       if (!rank.has(i)) return;
       const a = after[i], b = before[i];
@@ -470,8 +528,11 @@
       c.animate(
         [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
         { duration: DUR, delay, easing: EASE, fill: 'backwards' });
+      scrambleItems.push({ el: c, delay: delay * 0.8 });
       longest = Math.max(longest, delay + DUR);
     });
+    chars.forEach((c, i) => { if (!rank.has(i)) unlock(c); });
+    scramble(scrambleItems);
 
     if (opening) {
       // Photo: eases down out of the line of text, then settles.
