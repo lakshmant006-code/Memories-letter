@@ -7,13 +7,13 @@
   const file = $('file'), pill = $('pill'), pillText = $('pillText'), thumb = $('thumb'), change = $('change'), note = $('note');
   const pickText = $('pickText'), send = $('send'), sendText = $('sendText'), back = $('back'), pickError = $('pickError');
   const link = $('link'), copy = $('copy'), copyText = $('copyText'), openIt = $('openIt');
-  const emptyBox = $('emptyBox'), previewBox = $('previewBox'), previewImg = $('previewImg'), modeHint = $('modeHint'),
+  const modes = $('modes'), emptyBox = $('emptyBox'), previewBox = $('previewBox'), previewImg = $('previewImg'), modeHint = $('modeHint'),
         save = $('save'), save2 = $('save2'), sentImg = $('sentImg');
 
   let imgURL = null;      // local preview URL of the photo
   let imgFile = null;     // the picked file
   let chosen = -1;        // index of the chosen word
-  let mode = 'ascii';     // the picture is always sent as ASCII art
+  let mode = 'ascii';     // 'ascii' (drawn in letters) or 'photo' (the normal picture)
   let out = null;         // { url, blob } the picture your friend will get
   let downloads = null;
   let caps = null;        // { db, assets } once the viewer answers; null when running outside Claude
@@ -43,7 +43,7 @@
     if (!f || !f.type.startsWith('image/')) return;
     if (imgURL) URL.revokeObjectURL(imgURL);
     imgFile = f; imgURL = URL.createObjectURL(f);
-    change.hidden = false; previewBox.hidden = false; emptyBox.hidden = true;
+    change.hidden = false; previewBox.hidden = false; emptyBox.hidden = true; modes.hidden = false;
     pillText.textContent = 'choose a word';
     refresh();
   }
@@ -161,6 +161,26 @@
     const ux = up.getContext('2d'); ux.imageSmoothingQuality = 'high'; ux.drawImage(small, 0, 0, COLS, ROWS);
     return { text: String(meta.n), wordIndex: Number(meta.w), small: up };
   }
+  async function encodeSharePhoto(text, wordIndex) {   // a small JPEG rides inside the link
+    const img = await loadImg(imgURL), k = Math.min(1, 280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const jpeg = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', .5))).arrayBuffer());
+    const meta = new TextEncoder().encode(JSON.stringify({ n: text, w: wordIndex }));
+    const all = new Uint8Array(2 + meta.length + jpeg.length);
+    all[0] = meta.length >> 8; all[1] = meta.length & 255; all.set(meta, 2); all.set(jpeg, 2 + meta.length);
+    return toB64(all);
+  }
+  async function openFromPhotoLink(str) {
+    show(letter); letter.textContent = 'opening your letter\u2026';
+    try {
+      const bytes = fromB64(str), ml = (bytes[0] << 8) | bytes[1];
+      const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(2, 2 + ml)));
+      const url = URL.createObjectURL(new Blob([bytes.subarray(2 + ml)], { type: 'image/jpeg' }));
+      renderLetter(String(meta.n), Number(meta.w), { photo: url }, 'photo');
+    } catch (e) { letter.textContent = 'This link looks incomplete. Ask your friend to send it again.'; }
+  }
+
   async function openFromLink(str) {
     show(letter); letter.textContent = 'opening your letter\u2026';
     try { const d = await decodeShare(str); renderLetter(d.text, d.wordIndex, { small: d.small }, 'live'); }
@@ -184,9 +204,17 @@
     out = art ? { url: art.url, blob: art.blob, ascii: true } : { url: imgURL, blob: null, ascii: false };
     previewImg.src = out.url; thumb.src = out.url; thumb.hidden = false;
     previewBox.classList.toggle('ascii', !!art);
+    modeHint.textContent = art ? 'Your photo is rebuilt from your memory\u2019s own letters, thin and in true colour. Your friend watches it being written.'
+      : 'Your friend gets your normal photo.';
     modeHint.hidden = false;
     if (downloads) save.hidden = false;
   }
+  modes.addEventListener('click', e => {
+    const b = e.target.closest('.mode'); if (!b || b.dataset.mode === mode) return;
+    mode = b.dataset.mode;
+    modes.querySelectorAll('.mode').forEach(m => m.classList.toggle('on', m === b));
+    refresh();
+  });
   let typing; note.addEventListener('input', () => { if (mode === 'ascii') { clearTimeout(typing); typing = setTimeout(refresh, 500); } });
 
   async function pictureBlob() { return out?.blob || await shrink(imgFile); }
@@ -275,7 +303,9 @@
     if (!(caps?.db && caps?.assets)) { // no Claude storage here: the letter goes inside the link itself
       send.disabled = true; sendText.textContent = 'making your link\u2026'; pickError.hidden = true;
       try {
-        link.value = location.href.split('#')[0] + '#m=' + await encodeShare(note.value.trim(), chosen, art.small);
+        const base = location.href.split('#')[0];
+        link.value = art ? base + '#m=' + await encodeShare(note.value.trim(), chosen, art.small)
+                         : base + '#p=' + await encodeSharePhoto(note.value.trim(), chosen);
         $('sentHint').textContent = 'Copy the link and paste it into a message. Anyone with the link can open the letter and tap the underlined word.';
         copyText.textContent = 'copy link'; sentImg.src = out.url; save2.hidden = !downloads;
         show(sent);
@@ -287,8 +317,13 @@
     }
     send.disabled = true; sendText.textContent = 'sending…'; pickError.hidden = true;
     try {
-      const gridBlob = await new Promise(r => art.small.toBlob(r, 'image/png'));
-      const doc = { note: note.value.trim(), wordIndex: chosen, mode: 'live', gridId: (await caps.assets.upload(gridBlob)).id, created: new Date().toISOString() };
+      const doc = { note: note.value.trim(), wordIndex: chosen, created: new Date().toISOString() };
+      if (art) {
+        const gridBlob = await new Promise(r => art.small.toBlob(r, 'image/png'));
+        Object.assign(doc, { mode: 'live', gridId: (await caps.assets.upload(gridBlob)).id });
+      } else {
+        Object.assign(doc, { mode: 'photo', imageId: (await caps.assets.upload(await shrink(imgFile))).id });
+      }
       const id = newId();
       await caps.db.collection('letters').doc(id).set(doc);
       link.value = SHARE_BASE + '#to-' + id;
@@ -384,6 +419,7 @@
 
   function route() {
     if (location.hash.startsWith('#m=')) { openFromLink(location.hash.slice(3)); return; }
+    if (location.hash.startsWith('#p=')) { openFromPhotoLink(location.hash.slice(3)); return; }
     const m = /^#to-([a-z0-9]+)$/.exec(location.hash);
     if (m) openShared(m[1]);
   }

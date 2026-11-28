@@ -35,6 +35,10 @@
         <figure class="preview" id="previewBox" hidden>
           <img id="previewImg" alt="Preview of the picture your friend will see">
         </figure>
+        <div class="modes" id="modes" role="group" aria-label="How to send the picture" hidden>
+          <button type="button" class="mode on" data-mode="ascii">ASCII art</button>
+          <button type="button" class="mode" data-mode="photo">normal photo</button>
+        </div>
         <p class="hint small" id="modeHint" hidden>Your photo is rebuilt from your memory&rsquo;s own letters, thin and in true colour. Your friend watches it being written.</p>
         <div class="actions">
           <input type="file" id="file" accept="image/*" hidden>
