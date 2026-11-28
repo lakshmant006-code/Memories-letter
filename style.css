@@ -1,0 +1,35 @@
+:root { --ink: #000; --paper: #fff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--paper); }
+body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); }
+
+/* Design canvas is 623px wide (Figma "Frame 2"); script.js scales it down on narrow screens. */
+.fit { width: 100%; overflow: hidden; display: flex; justify-content: center; }
+.canvas { position: relative; width: 623px; height: 740px; flex: none; transform-origin: top left; }
+
+.eye { position: absolute; left: 170px; top: 70px; width: 290px; height: 170px; }
+.eye img { display: block; position: absolute; max-width: none; user-select: none; -webkit-user-drag: none; }
+
+/* Group 1 */
+.eye-open { position: absolute; inset: 0; transform-origin: 50% 56%;
+  transition: transform .09s ease-in, opacity .09s ease-in; }
+.eye-shape, .pupil { left: 12.98px; top: 7.57px; width: 250.796px; height: 134.835px; }
+.pupil { will-change: transform; }
+
+/* Group 4 */
+.eye-closed { position: absolute; left: 17.8px; top: 50px; width: 233px; height: 92px; opacity: 0;
+  transition: opacity .09s ease-in; }
+.lashes { left: 30.46px; top: 0; width: 165.145px; height: 40.948px; }
+.lid { left: 0; top: 21.15px; width: 232.332px; height: 69.943px; transform: rotate(180deg); }
+
+.eye.is-closed .eye-open { transform: scaleY(.08); opacity: 0; }
+.eye.is-closed .eye-closed { opacity: 1; }
+.eye.is-reopening .eye-open { transition-duration: .14s; transition-timing-function: ease-out; }
+.eye.is-reopening .eye-closed { transition-duration: .14s; }
+
+.text { position: absolute; left: 58px; top: 290px; width: 507px; font-size: 20px; line-height: 1.057; }
+.text p { margin: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .eye-open, .eye-closed { transition: none; }
+}
