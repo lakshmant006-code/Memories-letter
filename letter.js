@@ -489,7 +489,8 @@
     // Letters that have to move, in reading order: they drop into place one after another.
     const movers = chars.map((c, i) => i).filter(i => Math.hypot(before[i].left - after[i].left, before[i].top - after[i].top) / scale >= .5);
     const rank = new Map(movers.map((i, n) => [i, n]));
-    const spread = Math.min(1400, movers.length * 14);
+    const spread = Math.min(3200, movers.length * 15);     // letters set off one after another, in reading order
+    const LDUR = 650, LEASE = 'cubic-bezier(.45, 0, .2, 1)';  // and each one drops on its own, quickly and smoothly
     chars.forEach((c, i) => {
       if (!rank.has(i)) return;
       const a = after[i], b = before[i];
@@ -497,8 +498,8 @@
       const delay = (rank.get(i) / Math.max(1, movers.length - 1)) * spread;
       c.animate(
         [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
-        { duration: DUR, delay, easing: EASE, fill: 'backwards' });
-      longest = Math.max(longest, delay + DUR);
+        { duration: LDUR, delay, easing: LEASE, fill: 'backwards' });
+      longest = Math.max(longest, delay + LDUR);
     });
 
     if (opening) {
