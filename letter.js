@@ -493,8 +493,8 @@
     const movers = chars.map((c, i) => i).filter(i => Math.hypot(before[i].left - after[i].left, before[i].top - after[i].top) / scale >= .5);
     const rank = new Map(movers.map((i, n) => [i, n]));
     // letters set off one after another, in reading order, each one moving on its own, quickly and smoothly
-    const spread = opening ? Math.min(3200, movers.length * 15) : Math.min(1200, movers.length * 7);
-    const LDUR = opening ? 650 : 750, LEASE = 'cubic-bezier(.45, 0, .2, 1)';
+    const spread = opening ? Math.min(1100, movers.length * 5) : Math.min(1200, movers.length * 7);
+    const LDUR = opening ? 480 : 750, LEASE = opening ? 'cubic-bezier(.2, .8, .2, 1)' : 'cubic-bezier(.45, 0, .2, 1)';
     chars.forEach((c, i) => {
       if (!rank.has(i)) return;
       const a = after[i], b = before[i];
@@ -511,10 +511,10 @@
       fig.animate([
         { clipPath: 'inset(0 0 100% 0 round 20px)', opacity: 0, transform: 'translateY(-28px)' },
         { clipPath: 'inset(0 0 0 0 round 20px)', opacity: 1, transform: 'translateY(0)' }
-      ], { duration: 1500, delay: 250, easing: EASE, fill: 'backwards' });
-      longest = Math.max(longest, 1750);
-      if (fig._start) setTimeout(() => fig._start(), 900);
-      setTimeout(() => fig.scrollIntoView({ behavior: 'smooth', block: 'center' }), 500);
+      ], { duration: 1000, delay: 150, easing: EASE, fill: 'backwards' });
+      longest = Math.max(longest, 1150);
+      if (fig._start) setTimeout(() => fig._start(), 550);
+      setTimeout(() => fig.scrollIntoView({ behavior: 'smooth', block: 'center' }), 350);
     } else {
       // Photo: a ghost of it lifts back up into the text while the lines close the gap.
       const ghost = fig.cloneNode(true);
