@@ -18,7 +18,13 @@
   let downloads = null;
   let caps = null;        // { db, assets } once the viewer answers; null when running outside Claude
 
-  const show = el => { for (const s of [setup, pick, sent, letter]) s.hidden = s !== el; scrollTo({ top: 0 }); };
+  const show = el => {
+    for (const s of [setup, pick, sent, letter]) s.hidden = s !== el;
+    $('canvas').dataset.view = el.id === 'letter' ? 'letter' : el.id;
+    dispatchEvent(new Event('resize'));
+    scrollTo({ top: 0 });
+  };
+  $('canvas').dataset.view = 'setup';
 
   /* ---------- Capabilities (only exist inside the Claude viewer) ---------- */
   async function loadCaps() {
@@ -337,7 +343,7 @@
   const EASE = 'cubic-bezier(.65, 0, .35, 1)';           // ease-in-out
   const DUR = 1300;
   const center = r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-  const canvasScale = () => $('canvas').getBoundingClientRect().width / 623 || 1;
+  const canvasScale = () => $('canvas').getBoundingClientRect().width / $('canvas').offsetWidth || 1;
 
   function toggle(key, fig) {
     if (busy) return;

@@ -4,17 +4,23 @@
   const eye = document.getElementById('eye');
   const pupil = document.getElementById('pupil');
 
-  const DESIGN_W = 623;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // Desktop = a real hovering pointer. Phones/tablets get the automatic "looking around".
   const hasMouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-  /* Fit the 623px design to narrow screens */
+  /* Fit the design to the screen. Phones: scale to the width. Desktop: the first screens
+     (write / send) also scale to the height so nothing needs scrolling. */
   function resize() {
-    const s = Math.min(1, window.innerWidth / DESIGN_W);
+    const cw = canvas.offsetWidth;
+    let s = Math.min(1, window.innerWidth / cw);
+    const view = canvas.dataset.view;
+    if (window.innerWidth >= 900 && (view === 'setup' || view === 'sent' || view === 'pick')) {
+      const ratio = window.innerHeight / canvas.offsetHeight;
+      s = Math.min(s, view === 'pick' ? Math.max(ratio, .7) : ratio);
+    }
     canvas.style.transform = `scale(${s})`;
     fit.style.height = canvas.offsetHeight * s + 'px';
-    canvas.style.marginRight = -(DESIGN_W * (1 - s)) + 'px';
+    canvas.style.marginRight = -(cw * (1 - s)) + 'px';
   }
   addEventListener('resize', resize);
   resize();
@@ -27,7 +33,7 @@
 
   function lookToward(clientX, clientY) {
     const r = pupil.getBoundingClientRect();
-    const s = canvas.getBoundingClientRect().width / DESIGN_W; // current scale
+    const s = canvas.getBoundingClientRect().width / canvas.offsetWidth; // current scale
     // Pupil's resting centre = current centre minus current offset
     const px = r.left + r.width / 2 - cx * s;
     const py = r.top + r.height / 2 - cy * s;

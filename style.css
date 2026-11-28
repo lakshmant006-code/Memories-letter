@@ -116,3 +116,17 @@ body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; col
 .modes { flex-wrap: wrap; }
 
 .text .photo canvas { display: block; width: 100%; height: auto; }
+
+/* ---------- Desktop: two columns on the first screen so nothing needs scrolling ---------- */
+@media (min-width: 900px) {
+  .canvas { width: 980px; padding: 215px 58px 36px; }
+  .eye { left: 50%; margin-left: -145px; top: 40px; }
+  .text, .pick, .sent { margin-left: auto; margin-right: auto; }
+  .setup { width: 100%; margin: 10px 0 0; display: grid; grid-template-columns: 495px 320px; column-gap: 44px; justify-content: center; align-content: start; }
+  .memory-box { grid-column: 1; grid-row: 1 / span 3; height: 540px; }
+  .setup textarea { height: 100%; }
+  .preview { grid-column: 2; grid-row: 1; margin: 0; align-self: start; }
+  #modeHint { grid-column: 2; grid-row: 2; align-self: start; }
+  .actions { grid-column: 2; grid-row: 3; margin-top: 24px; align-self: start; }
+  .preview[hidden] + #modeHint + .actions { margin-top: 0; }
+}
