@@ -7,13 +7,13 @@
   const file = $('file'), pill = $('pill'), pillText = $('pillText'), thumb = $('thumb'), change = $('change'), note = $('note');
   const pickText = $('pickText'), send = $('send'), sendText = $('sendText'), back = $('back'), pickError = $('pickError');
   const link = $('link'), copy = $('copy'), copyText = $('copyText'), openIt = $('openIt');
-  const previewBox = $('previewBox'), previewImg = $('previewImg'), modes = $('modes'), modeHint = $('modeHint'),
+  const previewBox = $('previewBox'), previewImg = $('previewImg'), modeHint = $('modeHint'),
         save = $('save'), save2 = $('save2'), sentImg = $('sentImg');
 
   let imgURL = null;      // local preview URL of the photo
   let imgFile = null;     // the picked file
   let chosen = -1;        // index of the chosen word
-  let mode = 'photo';     // 'photo' | 'ascii'
+  let mode = 'ascii';     // the picture is always sent as ASCII art
   let out = null;         // { url, blob } the picture your friend will get
   let downloads = null;
   let caps = null;        // { db, assets } once the viewer answers; null when running outside Claude
@@ -37,7 +37,7 @@
     if (!f || !f.type.startsWith('image/')) return;
     if (imgURL) URL.revokeObjectURL(imgURL);
     imgFile = f; imgURL = URL.createObjectURL(f);
-    change.hidden = false; modes.hidden = false; previewBox.hidden = false;
+    change.hidden = false; previewBox.hidden = false;
     pillText.textContent = 'choose a word';
     refresh();
   }
@@ -97,17 +97,9 @@
     out = art ? { url: art.url, blob: art.blob, ascii: true } : { url: imgURL, blob: null, ascii: false };
     previewImg.src = out.url; thumb.src = out.url; thumb.hidden = false;
     previewBox.classList.toggle('ascii', !!art);
-    modeHint.textContent = mode === 'ascii' ? 'Your memory\u2019s own letters draw the picture, each in the colour it sits on.'
-      : mode === 'both' ? 'Your friend gets the photo and can switch it to the letter version. Shown here: the letter version.' : '';
-    modeHint.hidden = mode === 'photo';
+    modeHint.hidden = false;
     if (downloads) save.hidden = false;
   }
-  modes.addEventListener('click', e => {
-    const b = e.target.closest('.mode'); if (!b) return;
-    mode = b.dataset.mode;
-    modes.querySelectorAll('.mode').forEach(m => m.classList.toggle('on', m === b));
-    refresh();
-  });
   let typing; note.addEventListener('input', () => { if (mode === 'ascii') { clearTimeout(typing); typing = setTimeout(refresh, 500); } });
 
   async function pictureBlob() { return out?.blob || await shrink(imgFile); }
