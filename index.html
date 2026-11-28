@@ -27,6 +27,14 @@
           <label class="sr" for="note">Write a memory</label>
           <textarea id="note" placeholder="write a memory"></textarea>
         </div>
+        <figure class="preview" id="previewBox" hidden>
+          <img id="previewImg" alt="Preview of the picture your friend will see">
+        </figure>
+        <div class="modes" id="modes" role="group" aria-label="Picture style" hidden>
+          <button type="button" class="mode on" data-mode="photo">photo</button>
+          <button type="button" class="mode" data-mode="ascii">ASCII art</button>
+        </div>
+        <p class="hint small" id="modeHint" hidden>Your memory&rsquo;s own letters are placed one by one to draw the picture.</p>
         <div class="actions">
           <input type="file" id="file" accept="image/*" hidden>
           <button class="pill" id="pill" type="button">
@@ -34,6 +42,7 @@
             <span id="pillText">upload an image</span>
           </button>
           <button class="change" id="change" type="button" hidden>change image</button>
+          <button class="change" id="save" type="button" hidden>save image to my phone</button>
         </div>
       </section>
 
@@ -49,10 +58,12 @@
 
       <section class="sent" id="sent" hidden>
         <p class="prompt">your letter is ready</p>
+        <img class="sent-img" id="sentImg" alt="The picture in your letter">
         <input class="link" id="link" type="text" readonly aria-label="Link to your letter">
         <div class="actions">
           <button class="pill" id="copy" type="button"><span id="copyText">copy link</span></button>
           <button class="change" id="openIt" type="button">open it myself</button>
+          <button class="change" id="save2" type="button" hidden>save image to my phone</button>
         </div>
         <p class="hint">Send this link to your friend. They need access to this page, so use the Share menu at the top first. When they open the link and tap the underlined word, your photo opens.</p>
       </section>

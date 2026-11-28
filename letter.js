@@ -7,10 +7,15 @@
   const file = $('file'), pill = $('pill'), pillText = $('pillText'), thumb = $('thumb'), change = $('change'), note = $('note');
   const pickText = $('pickText'), send = $('send'), sendText = $('sendText'), back = $('back'), pickError = $('pickError');
   const link = $('link'), copy = $('copy'), copyText = $('copyText'), openIt = $('openIt');
+  const previewBox = $('previewBox'), previewImg = $('previewImg'), modes = $('modes'), modeHint = $('modeHint'),
+        save = $('save'), save2 = $('save2'), sentImg = $('sentImg');
 
   let imgURL = null;      // local preview URL of the photo
   let imgFile = null;     // the picked file
   let chosen = -1;        // index of the chosen word
+  let mode = 'photo';     // 'photo' | 'ascii'
+  let out = null;         // { url, blob } the picture your friend will get
+  let downloads = null;
   let caps = null;        // { db, assets } once the viewer answers; null when running outside Claude
 
   const show = el => { for (const s of [setup, pick, sent, letter]) s.hidden = s !== el; scrollTo({ top: 0 }); };
@@ -21,6 +26,8 @@
       if (!window.claude || !claude.use) return;
       const [db, assets] = await Promise.all([claude.use('db'), claude.use('assets')]);
       caps = { db, assets };
+      downloads = await claude.use('downloads');
+      if (downloads) { save.hidden = !out; }
     } catch (e) { caps = null; }
   }
   const capsReady = loadCaps();
@@ -30,13 +37,86 @@
     if (!f || !f.type.startsWith('image/')) return;
     if (imgURL) URL.revokeObjectURL(imgURL);
     imgFile = f; imgURL = URL.createObjectURL(f);
-    thumb.src = imgURL; thumb.hidden = false; change.hidden = false;
+    change.hidden = false; modes.hidden = false; previewBox.hidden = false;
     pillText.textContent = 'choose a word';
+    refresh();
   }
   file.addEventListener('change', () => takeFile(file.files[0]));
   change.addEventListener('click', () => file.click());
   ['dragover', 'drop'].forEach(t => setup.addEventListener(t, e => e.preventDefault()));
   setup.addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
+
+  /* ---------- Picture style ---------- */
+  const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+
+  // Draws the photo using the memory's own letters: dark areas get big bold letters, light areas stay empty.
+  async function asciiBlob(text) {
+    const img = await loadImg(imgURL);
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const sx = (img.naturalWidth - side) / 2, sy = (img.naturalHeight - side) / 2;
+    const W = 1400, cols = 96, cw = W / cols, chh = cw * 1.7, rows = Math.round(W / chh);
+    const s = document.createElement('canvas'); s.width = cols; s.height = rows;
+    const sctx = s.getContext('2d', { willReadFrequently: true });
+    sctx.drawImage(img, sx, sy, side, side, 0, 0, cols, rows);
+    const px = sctx.getImageData(0, 0, cols, rows).data;
+    const lum = new Float32Array(cols * rows);
+    for (let i = 0; i < lum.length; i++) lum[i] = (0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) / 255;
+    const sorted = Float32Array.from(lum).sort();
+    const lo = sorted[Math.floor(sorted.length * .02)], hi = sorted[Math.floor(sorted.length * .98)] || 1;
+    const letters = [...text.replace(/\s+/g, '')];
+    const chars = letters.length ? letters : [...'memory'];
+    const out = document.createElement('canvas'); out.width = W; out.height = Math.round(rows * chh);
+    const o = out.getContext('2d');
+    o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+    o.fillStyle = '#000'; o.textAlign = 'center'; o.textBaseline = 'middle';
+    let n = 0;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const l = Math.min(1, Math.max(0, (lum[y * cols + x] - lo) / ((hi - lo) || 1)));
+      const d = Math.pow(1 - l, 1.5);
+      if (d < .1) continue;
+      o.globalAlpha = .4 + .6 * d;
+      o.font = `${d > .5 ? 700 : 500} ${Math.round(chh * (.55 + .85 * d))}px Inter, system-ui, sans-serif`;
+      o.fillText(chars[n++ % chars.length], x * cw + cw / 2, y * chh + chh / 2);
+    }
+    return await new Promise(res => out.toBlob(res, 'image/png'));
+  }
+
+  let renderToken = 0;
+  async function refresh() {
+    if (!imgFile) return;
+    const token = ++renderToken;
+    let next;
+    if (mode === 'ascii') {
+      const blob = await asciiBlob(note.value);
+      next = { url: URL.createObjectURL(blob), blob, ascii: true };
+    } else {
+      next = { url: imgURL, blob: null, ascii: false };
+    }
+    if (token !== renderToken) { if (next.ascii) URL.revokeObjectURL(next.url); return; }
+    if (out?.ascii) URL.revokeObjectURL(out.url);
+    out = next;
+    previewImg.src = out.url; thumb.src = out.url; thumb.hidden = false;
+    modeHint.hidden = mode !== 'ascii';
+    if (downloads) save.hidden = false;
+  }
+  modes.addEventListener('click', e => {
+    const b = e.target.closest('.mode'); if (!b) return;
+    mode = b.dataset.mode;
+    modes.querySelectorAll('.mode').forEach(m => m.classList.toggle('on', m === b));
+    refresh();
+  });
+  let typing; note.addEventListener('input', () => { if (mode === 'ascii') { clearTimeout(typing); typing = setTimeout(refresh, 500); } });
+
+  async function pictureBlob() { return out?.blob || await shrink(imgFile); }
+  async function savePicture() {
+    if (!downloads || !imgFile) return;
+    try {
+      const blob = await pictureBlob();
+      await downloads.save({ filename: out?.ascii ? 'my-memory.png' : 'my-memory.jpg', data: blob });
+    } catch (e) { /* declined or unavailable: nothing to do */ }
+  }
+  save.addEventListener('click', savePicture);
+  save2.addEventListener('click', savePicture);
 
   pill.addEventListener('click', () => {
     if (!imgURL) { file.click(); return; }
@@ -45,7 +125,7 @@
       box.classList.remove('nudge'); void box.offsetWidth; box.classList.add('nudge');
       note.focus(); return;
     }
-    startPicking(note.value.trim());
+    refresh().then(() => startPicking(note.value.trim()));
   });
 
   /* ---------- Shared text rendering ---------- */
@@ -111,18 +191,19 @@
     if (chosen < 0) return;
     await capsReady;
     if (!(caps?.db && caps?.assets)) { // running outside Claude (or not an editor): just preview
-      renderLetter(note.value.trim(), chosen, imgURL); show(letter); return;
+      renderLetter(note.value.trim(), chosen, out.url, mode); show(letter); return;
     }
     send.disabled = true; sendText.textContent = 'sending…'; pickError.hidden = true;
     try {
-      const blob = await shrink(imgFile);
+      const blob = await pictureBlob();
       const asset = await caps.assets.upload(blob);
       const id = newId();
       await caps.db.collection('letters').doc(id).set({
-        note: note.value.trim(), wordIndex: chosen, imageId: asset.id, created: new Date().toISOString()
+        note: note.value.trim(), wordIndex: chosen, imageId: asset.id, mode, created: new Date().toISOString()
       });
       link.value = SHARE_BASE + '#to-' + id;
       copyText.textContent = 'copy link';
+      sentImg.src = out.url; save2.hidden = !downloads;
       show(sent);
     } catch (e) {
       pickError.textContent = 'Could not send the letter (' + (e && (e.code || e.message) || 'unknown error') + '). Try again.';
@@ -138,7 +219,7 @@
   openIt.addEventListener('click', () => { location.hash = link.value.split('#')[1]; });
 
   /* ---------- 4. The letter (what the friend sees) ---------- */
-  function renderLetter(text, wordIndex, src) {
+  function renderLetter(text, wordIndex, src, kind) {
     letter.classList.remove('open');
     const words = renderText(letter, text);
     const key = words[wordIndex];
@@ -148,7 +229,7 @@
     key.setAttribute('aria-label', key.textContent + ' — open the photo');
     key.append(makeUnderline());
     const fig = document.createElement('figure');
-    fig.className = 'photo';
+    fig.className = 'photo' + (kind === 'ascii' ? ' ascii' : '');
     const im = document.createElement('img'); im.src = src; im.alt = 'The memory';
     fig.append(im);
     key.after(fig); // hidden until opened; display:block splits the paragraph around it
@@ -165,7 +246,7 @@
       const snap = await caps.db.collection('letters').doc(id).get();
       const d = snap.exists && snap.data();
       if (!d) { letter.textContent = 'This letter could not be found.'; return; }
-      renderLetter(String(d.note), Number(d.wordIndex), '/_blob/' + encodeURIComponent(String(d.imageId)));
+      renderLetter(String(d.note), Number(d.wordIndex), '/_blob/' + encodeURIComponent(String(d.imageId)), d.mode === 'ascii' ? 'ascii' : 'photo');
     } catch (e) { letter.textContent = 'This letter could not be opened.'; }
   }
 
@@ -208,12 +289,15 @@
 
     // Text: each letter glides from where it was to where it lands. A small stagger that
     // starts at the tapped word and spreads outward keeps it flowing, not jumpy.
+    // Letters that have to move, in reading order: they drop into place one after another.
+    const movers = chars.map((c, i) => i).filter(i => Math.hypot(before[i].left - after[i].left, before[i].top - after[i].top) / scale >= .5);
+    const rank = new Map(movers.map((i, n) => [i, n]));
+    const spread = Math.min(1400, movers.length * 14);
     chars.forEach((c, i) => {
+      if (!rank.has(i)) return;
       const a = after[i], b = before[i];
       const dx = (b.left - a.left) / scale, dy = (b.top - a.top) / scale;
-      if (Math.abs(dx) < .5 && Math.abs(dy) < .5) return;
-      const dist = Math.hypot(a.left - k.x, a.top - k.y) / scale;
-      const delay = Math.min(dist * 0.35, 260);
+      const delay = (rank.get(i) / Math.max(1, movers.length - 1)) * spread;
       c.animate(
         [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
         { duration: DUR, delay, easing: EASE, fill: 'backwards' });
