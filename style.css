@@ -138,3 +138,6 @@ body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; col
   transition: background .2s, transform .2s; }
 .empty:hover { background: #f4f4f4; transform: rotate(-.6deg); }
 .empty[hidden] { display: none !important; }
+
+.text .photo .tip { position: absolute; left: 12px; bottom: 12px; z-index: 2; padding: 7px 13px; border-radius: 999px; font-size: 14px; line-height: 1.2;
+  color: #fff; background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.25); pointer-events: none; }
