@@ -5,7 +5,7 @@ body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; col
 
 /* Design canvas is 623px wide (Figma "Frame 2"); script.js scales it down on narrow screens. */
 .fit { width: 100%; overflow: hidden; display: flex; justify-content: center; }
-.canvas { position: relative; width: 623px; height: 740px; flex: none; transform-origin: top left; }
+.canvas { position: relative; width: 623px; padding: 240px 58px 90px; flex: none; transform-origin: top left; }
 
 .eye { position: absolute; left: 170px; top: 70px; width: 290px; height: 170px; }
 .eye img { display: block; position: absolute; max-width: none; user-select: none; -webkit-user-drag: none; }
@@ -27,9 +27,42 @@ body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; col
 .eye.is-reopening .eye-open { transition-duration: .14s; transition-timing-function: ease-out; }
 .eye.is-reopening .eye-closed { transition-duration: .14s; }
 
-.text { position: absolute; left: 58px; top: 290px; width: 507px; font-size: 20px; line-height: 1.057; }
+.text, .setup { width: 507px; font-size: 20px; line-height: 1.057; }
 .text p { margin: 0; }
+.text[hidden], .setup[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .eye-open, .eye-closed { transition: none; }
 }
+
+/* ---------- Setup (upload + note) ---------- */
+.setup h1 { margin: 0 0 14px; font-size: 20px; font-weight: 600; }
+.drop { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 150px; border: 2px dashed #000;
+  border-radius: 20px; cursor: pointer; overflow: hidden; position: relative; transition: background .2s, transform .2s; }
+.drop:hover, .drop.over { background: #f3f3f3; transform: rotate(-.6deg) scale(1.01); }
+.drop small { opacity: .55; font-size: 15px; }
+.drop img[hidden] { display: none; }
+.drop img { display: block; width: 100%; max-height: 320px; object-fit: cover; }
+.field { display: block; margin: 18px 0 6px; font-weight: 600; }
+.setup textarea { width: 100%; font: inherit; line-height: 1.2; padding: 12px 14px; border: 2px solid #000; border-radius: 14px; resize: vertical; background: #fff; }
+.go { margin-top: 16px; font: inherit; font-weight: 600; padding: 12px 22px; border: 2px solid #000; border-radius: 999px;
+  background: #000; color: #fff; cursor: pointer; transition: transform .15s; }
+.go:hover:not(:disabled) { transform: scale(1.06) rotate(-1deg); }
+.go:disabled { opacity: .3; cursor: not-allowed; }
+
+/* ---------- Letter + kinetic typography ---------- */
+.text p { margin: 0; }
+.text .w { display: inline-block; white-space: nowrap; }
+.text .c { display: inline-block; white-space: pre; will-change: transform; }
+.text .key { position: relative; cursor: pointer; outline: none; }
+.text .key .ul { position: absolute; left: 0; bottom: -1px; width: 100%; height: 5px; pointer-events: none;
+  animation: ul-wiggle 1.8s ease-in-out infinite; transform-origin: left; }
+.text .key:hover .ul, .text .key:focus-visible .ul { animation-duration: .5s; }
+@keyframes ul-wiggle { 0%,100% { transform: scaleX(1) translateY(0); } 50% { transform: scaleX(1.06) translateY(1.5px); } }
+
+.text .photo { display: none; margin: 14px 0; border-radius: 20px; overflow: hidden; background: #eee; position: relative; }
+.text .photo img { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; }
+.text.open .photo { display: block; }
+.text .key[aria-expanded="true"] .ul { animation: none; }
+
+.burst { position: absolute; pointer-events: none; font-weight: 700; z-index: 5; will-change: transform, opacity; }

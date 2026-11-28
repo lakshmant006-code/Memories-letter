@@ -22,14 +22,22 @@
         </div>
       </div>
 
-      <article class="text">
-        <p>Dear friend,</p>
-        <p>I keep thinking about our day in Tucson, hiking up Mount Lemmon together. The ride up was an adventure on its own, winding higher through the mountains as the views opened up around us. The air felt cooler with every turn, and that beautiful breeze made the whole day feel so peaceful. I loved watching you play with Waco and seeing how much fun the two of you had together.</p>
-        <p>One moment I can still picture clearly is you standing on top of the cliff, taking in the view while smoking a cigar. It felt like the whole mountain had gone quiet for a little while, and we could just enjoy being there. And then there was swimming in the lake, cooling off after the hike and making even more memories together. I’m so glad we got to share that day. It’s one I’ll always remember with a smile.</p>
-        <p>Your friend,<br>Lakshman</p>
-      </article>
+      <section class="setup" id="setup">
+        <h1>Add a memory</h1>
+        <label class="drop" id="drop" for="file">
+          <input type="file" id="file" accept="image/*" hidden>
+          <img id="preview" alt="" hidden>
+          <span class="drop-hint" id="dropHint">Tap to upload a photo<br><small>or drop one here</small></span>
+        </label>
+        <label class="field" for="note">Write the memory</label>
+        <textarea id="note" rows="9"></textarea>
+        <button class="go" id="go" type="button" disabled>Open my letter</button>
+      </section>
+
+      <article class="text" id="letter" hidden></article>
     </main>
   </div>
   <script src="script.js"></script>
+  <script src="letter.js"></script>
 </body>
 </html>

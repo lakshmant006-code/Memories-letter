@@ -18,6 +18,7 @@
   }
   addEventListener('resize', resize);
   resize();
+  new ResizeObserver(resize).observe(canvas); // content grows when the photo opens
 
   /* Pupil (Vector 32).  Offsets are in design px, relative to its resting spot.
      The eye opening is wide but short, so the travel is an ellipse. */
