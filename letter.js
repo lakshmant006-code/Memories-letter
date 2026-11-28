@@ -1,17 +1,37 @@
 (() => {
   const $ = id => document.getElementById(id);
-  const setup = $('setup'), letter = $('letter'), file = $('file'), pill = $('pill'), pillText = $('pillText'),
-        thumb = $('thumb'), change = $('change'), note = $('note');
+  const SHARE_BASE = 'https://claude.ai/artifact/TzUq93bEJMt6fChofrJweC';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let imgURL = null;
 
-  /* ---------- Upload ---------- */
+  const setup = $('setup'), pick = $('pick'), sent = $('sent'), letter = $('letter');
+  const file = $('file'), pill = $('pill'), pillText = $('pillText'), thumb = $('thumb'), change = $('change'), note = $('note');
+  const pickText = $('pickText'), send = $('send'), sendText = $('sendText'), back = $('back'), pickError = $('pickError');
+  const link = $('link'), copy = $('copy'), copyText = $('copyText'), openIt = $('openIt');
+
+  let imgURL = null;      // local preview URL of the photo
+  let imgFile = null;     // the picked file
+  let chosen = -1;        // index of the chosen word
+  let caps = null;        // { db, assets } once the viewer answers; null when running outside Claude
+
+  const show = el => { for (const s of [setup, pick, sent, letter]) s.hidden = s !== el; scrollTo({ top: 0 }); };
+
+  /* ---------- Capabilities (only exist inside the Claude viewer) ---------- */
+  async function loadCaps() {
+    try {
+      if (!window.claude || !claude.use) return;
+      const [db, assets] = await Promise.all([claude.use('db'), claude.use('assets')]);
+      caps = { db, assets };
+    } catch (e) { caps = null; }
+  }
+  const capsReady = loadCaps();
+
+  /* ---------- 1. Upload + write ---------- */
   function takeFile(f) {
     if (!f || !f.type.startsWith('image/')) return;
     if (imgURL) URL.revokeObjectURL(imgURL);
-    imgURL = URL.createObjectURL(f);
+    imgFile = f; imgURL = URL.createObjectURL(f);
     thumb.src = imgURL; thumb.hidden = false; change.hidden = false;
-    pillText.textContent = 'open my letter';
+    pillText.textContent = 'choose a word';
   }
   file.addEventListener('change', () => takeFile(file.files[0]));
   change.addEventListener('click', () => file.click());
@@ -25,65 +45,142 @@
       box.classList.remove('nudge'); void box.offsetWidth; box.classList.add('nudge');
       note.focus(); return;
     }
-    buildLetter(note.value.trim());
-    setup.hidden = true; letter.hidden = false;
-    scrollTo({ top: 0 });
+    startPicking(note.value.trim());
   });
 
-  /* ---------- Letter ---------- */
-  const KEYWORDS = ['picture', 'photo', 'image', 'snapshot', 'memory', 'moment'];
-
-  function buildLetter(text) {
-    letter.textContent = '';
-    letter.classList.remove('open');
-    const paras = text.split(/\n+/).map(s => s.trim()).filter(Boolean);
-
-    // Pick the word that will carry the underline: first keyword, else a middle word of the longest paragraph.
-    let kp = -1, kt = -1;
-    const toks = paras.map(p => p.split(/(\s+)/));
-    outer: for (const kw of KEYWORDS)
-      for (let i = 0; i < toks.length; i++)
-        for (let j = 0; j < toks[i].length; j++)
-          if (toks[i][j].toLowerCase().replace(/[^a-z]/g, '') === kw) { kp = i; kt = j; break outer; }
-    if (kp < 0) {
-      kp = paras.reduce((b, p, i) => p.length > paras[b].length ? i : b, 0);
-      const words = toks[kp].map((t, j) => [t, j]).filter(([t]) => /\S{5,}/.test(t));
-      kt = (words[Math.floor(words.length / 2)] || [0, 0])[1];
-    }
-
-    toks.forEach((tokens, i) => {
+  /* ---------- Shared text rendering ---------- */
+  // Every word is a span of letter spans. Returns the word elements in order (global word index).
+  function renderText(container, text) {
+    container.textContent = '';
+    const words = [];
+    text.split(/\n+/).map(s => s.trim()).filter(Boolean).forEach(line => {
       const p = document.createElement('p');
-      tokens.forEach((t, j) => {
+      line.split(/(\s+)/).forEach(t => {
         if (!t) return;
         if (/^\s+$/.test(t)) { p.append(' '); return; }
         const w = document.createElement('span');
         w.className = 'w';
         [...t].forEach(ch => { const c = document.createElement('span'); c.className = 'c'; c.textContent = ch; w.append(c); });
-        p.append(w);
-        if (i === kp && j === kt) {
-          w.classList.add('key');
-          w.tabIndex = 0; w.setAttribute('role', 'button'); w.setAttribute('aria-expanded', 'false');
-          w.setAttribute('aria-label', t + ' — open the photo');
-          const ul = document.createElement('img');
-          ul.className = 'ul'; ul.src = 'assets/underline.svg'; ul.alt = ''; ul.draggable = false;
-          w.append(ul);
-          const fig = document.createElement('figure');
-          fig.className = 'photo'; fig.style.margin = '';
-          const im = document.createElement('img'); im.src = imgURL; im.alt = 'The memory';
-          fig.append(im);
-          p.append(fig); // hidden until opened; display:block splits the paragraph around it
-          w.addEventListener('click', () => toggle(w, fig));
-          w.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(w, fig); } });
-        }
+        p.append(w); words.push(w);
       });
-      letter.append(p);
+      container.append(p);
     });
+    return words;
   }
+  const makeUnderline = () => {
+    const ul = document.createElement('img');
+    ul.className = 'ul'; ul.src = 'assets/underline.svg'; ul.alt = ''; ul.draggable = false;
+    return ul;
+  };
+
+  /* ---------- 2. Pick the word ---------- */
+  function startPicking(text) {
+    chosen = -1; pickError.hidden = true;
+    const words = renderText(pickText, text);
+    words.forEach((w, i) => {
+      w.tabIndex = 0; w.setAttribute('role', 'button');
+      const choose = () => {
+        words.forEach(o => { o.classList.remove('chosen'); o.querySelector(':scope > .ul')?.remove(); });
+        w.classList.add('chosen'); w.append(makeUnderline());
+        chosen = i; send.disabled = false; sendText.textContent = caps?.db && caps?.assets ? 'send to my friend' : 'preview my letter';
+      };
+      w.addEventListener('click', choose);
+      w.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
+    });
+    send.disabled = true; sendText.textContent = 'choose a word';
+    show(pick);
+  }
+  back.addEventListener('click', () => show(setup));
+
+  /* ---------- 3. Send ---------- */
+  async function shrink(f) {
+    // Keep uploads light: max 1600px, JPEG.
+    const src = URL.createObjectURL(f);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      return await new Promise(res => cv.toBlob(b => res(b || f), 'image/jpeg', 0.86));
+    } catch (e) { return f; } finally { URL.revokeObjectURL(src); }
+  }
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+
+  send.addEventListener('click', async () => {
+    if (chosen < 0) return;
+    await capsReady;
+    if (!(caps?.db && caps?.assets)) { // running outside Claude (or not an editor): just preview
+      renderLetter(note.value.trim(), chosen, imgURL); show(letter); return;
+    }
+    send.disabled = true; sendText.textContent = 'sending…'; pickError.hidden = true;
+    try {
+      const blob = await shrink(imgFile);
+      const asset = await caps.assets.upload(blob);
+      const id = newId();
+      await caps.db.collection('letters').doc(id).set({
+        note: note.value.trim(), wordIndex: chosen, imageId: asset.id, created: new Date().toISOString()
+      });
+      link.value = SHARE_BASE + '#to-' + id;
+      copyText.textContent = 'copy link';
+      show(sent);
+    } catch (e) {
+      pickError.textContent = 'Could not send the letter (' + (e && (e.code || e.message) || 'unknown error') + '). Try again.';
+      pickError.hidden = false; send.disabled = false; sendText.textContent = 'send to my friend';
+    }
+  });
+
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(link.value); copyText.textContent = 'copied'; }
+    catch (e) { link.focus(); link.select(); copyText.textContent = 'press copy on your keyboard'; }
+  });
+  link.addEventListener('focus', () => link.select());
+  openIt.addEventListener('click', () => { location.hash = link.value.split('#')[1]; });
+
+  /* ---------- 4. The letter (what the friend sees) ---------- */
+  function renderLetter(text, wordIndex, src) {
+    letter.classList.remove('open');
+    const words = renderText(letter, text);
+    const key = words[wordIndex];
+    if (!key) return;
+    key.classList.add('key');
+    key.tabIndex = 0; key.setAttribute('role', 'button'); key.setAttribute('aria-expanded', 'false');
+    key.setAttribute('aria-label', key.textContent + ' — open the photo');
+    key.append(makeUnderline());
+    const fig = document.createElement('figure');
+    fig.className = 'photo';
+    const im = document.createElement('img'); im.src = src; im.alt = 'The memory';
+    fig.append(im);
+    key.after(fig); // hidden until opened; display:block splits the paragraph around it
+    key.addEventListener('click', () => toggle(key, fig));
+    key.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(key, fig); } });
+  }
+
+  async function openShared(id) {
+    show(letter);
+    letter.textContent = 'opening your letter…';
+    await capsReady;
+    if (!caps?.db) { letter.textContent = 'Sign in to Claude to open this letter.'; return; }
+    try {
+      const snap = await caps.db.collection('letters').doc(id).get();
+      const d = snap.exists && snap.data();
+      if (!d) { letter.textContent = 'This letter could not be found.'; return; }
+      renderLetter(String(d.note), Number(d.wordIndex), '/_blob/' + encodeURIComponent(String(d.imageId)));
+    } catch (e) { letter.textContent = 'This letter could not be opened.'; }
+  }
+
+  function route() {
+    const m = /^#to-([a-z0-9]+)$/.exec(location.hash);
+    if (m) openShared(m[1]);
+  }
+  addEventListener('hashchange', route);
+  route();
 
   /* ---------- Kinetic open / close (FLIP per letter) ---------- */
   let busy = false;
   const rand = (a, b) => a + Math.random() * (b - a);
   const center = r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  const canvasScale = () => $('canvas').getBoundingClientRect().width / 623 || 1;
 
   function toggle(key, fig) {
     if (busy) return;
@@ -122,7 +219,6 @@
       longest = Math.max(longest, delay + dur);
     });
 
-    // The key word itself: jelly pop
     key.animate([
       { transform: 'scale(1) rotate(0)' }, { transform: 'scale(1.8) rotate(-8deg)', offset: .3 },
       { transform: 'scale(.9) rotate(4deg)', offset: .6 }, { transform: 'scale(1) rotate(0)' }
@@ -131,7 +227,6 @@
     burst(kb, key.textContent);
 
     if (opening) {
-      // Photo: iris-wipe out of the word, with a tumble.
       const fr = fig.getBoundingClientRect();
       const ox = ((k.x - fr.left) / fr.width) * 100, oy = ((k.y - fr.top) / fr.height) * 100;
       fig.animate([
@@ -148,16 +243,12 @@
     if (opening) setTimeout(() => fig.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
   }
 
-  function canvasScale() { return $('canvas').getBoundingClientRect().width / 623 || 1; }
-
-  // Letters of the clicked word explode outward and fade, like confetti.
   function burst(rect, word) {
-    const layer = document.body;
     [...word.replace(/[^\p{L}]/gu, '')].forEach((ch, i, arr) => {
       const s = document.createElement('span');
       s.className = 'burst'; s.textContent = ch;
       s.style.cssText = `left:${rect.left + scrollX + (rect.width / arr.length) * i}px; top:${rect.top + scrollY}px; font-size:${rand(22, 44)}px;`;
-      layer.append(s);
+      document.body.append(s);
       const ang = rand(0, Math.PI * 2), d = rand(80, 260);
       s.animate([
         { transform: 'translate(0,0) rotate(0) scale(1)', opacity: 1 },
