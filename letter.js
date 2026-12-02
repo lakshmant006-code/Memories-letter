@@ -18,11 +18,23 @@
   let downloads = null;
   let caps = null;        // { db, assets } once the viewer answers; null when running outside Claude
 
+  // Screens ease out and in (ease-in on the way out, ease-out on the way in) instead of switching instantly.
+  let swapping = 0;
   const show = el => {
-    for (const s of [setup, pick, sent, letter]) s.hidden = s !== el;
-    $('canvas').dataset.view = el.id === 'letter' ? 'letter' : el.id;
-    dispatchEvent(new Event('resize'));
-    scrollTo({ top: 0 });
+    const all = [setup, pick, sent, letter], from = all.find(s => !s.hidden), my = ++swapping;
+    const finish = () => {
+      if (my !== swapping) return;
+      for (const s of all) s.hidden = s !== el;
+      $('canvas').dataset.view = el.id === 'letter' ? 'letter' : el.id;
+      dispatchEvent(new Event('resize'));
+      scrollTo({ top: 0 });
+      if (from && from !== el && !reduce)
+        el.animate([{ opacity: 0, transform: 'translateY(22px)' }, { opacity: 1, transform: 'translateY(0)' }],
+          { duration: 480, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'backwards' });
+    };
+    if (!from || from === el || reduce) { finish(); return; }
+    from.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-14px)' }],
+      { duration: 240, easing: 'cubic-bezier(.5, 0, .75, 0)', fill: 'forwards' }).onfinish = finish;
   };
   $('canvas').dataset.view = 'setup';
 
