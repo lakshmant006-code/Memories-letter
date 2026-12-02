@@ -60,7 +60,7 @@
      colour of its spot in the photo and is sized by its brightness, so the letters themselves form the picture. */
   const W = 2000, FONT = 'Inter, system-ui, -apple-system, sans-serif', BG = '#0b0b0c';
   const COLS = 120, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = W;
-  const liftSoft = v => Math.min(255, 60 + 195 * Math.pow(v / 255, .75)) | 0;   // bright, and shadows stay legible
+  const liftSoft = v => Math.min(255, 42 + 213 * Math.pow(v / 255, .8)) | 0;   // bright, and shadows stay legible
 
   async function makeGrid(img) {
     const side = Math.min(img.naturalWidth, img.naturalHeight);
@@ -107,11 +107,18 @@
       const x = src.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(small, 0, 0, COLS, ROWS);
     }
     const px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, COLS, ROWS).data, glyphs = layoutText(text), cells = [];
+    // Auto-levels: stretch the photo's own light range to the full range, so a dull or dark photo still reads clearly.
+    const lums = []; for (let i = 0; i < px.length; i += 4) lums.push(.2126 * px[i] + .7152 * px[i + 1] + .0722 * px[i + 2]);
+    lums.sort((a, b) => a - b);
+    const lo = lums[Math.floor(lums.length * .03)], hi = Math.max(lo + 40, lums[Math.floor(lums.length * .985)]);
+    const lev = v => Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
     for (let gy = 0; gy < ROWS; gy++) for (let gx = 0; gx < COLS; gx++) {
       const k = gy * COLS + gx, i = k * 4, r = px[i], g = px[i + 1], b = px[i + 2], gl = glyphs[k], gap = gl === ' ';
-      const l = (.2126 * r + .7152 * g + .0722 * b) / 255;
-      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: Math.round(CH * (gap ? .7 : .78 + .3 * l)), a: gap ? .5 : 1, w: gap ? 400 : 500,
-        col: `rgb(${liftSoft(r)},${liftSoft(g)},${liftSoft(b)})`, ch: gap ? '\u00b7' : gl, start: 0 });
+      const lum = .2126 * r + .7152 * g + .0722 * b, l = lev(lum), gain = lum > 1 ? Math.min(3, (l * 255) / lum) : 1;
+      const sat = c => Math.min(255, Math.max(0, lum + (c - lum) * 1.25));         // a little extra colour
+      const cr = Math.min(255, sat(r) * gain), cg = Math.min(255, sat(g) * gain), cb = Math.min(255, sat(b) * gain);
+      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: Math.round(CH * (gap ? .7 : .74 + .38 * l)), a: gap ? .5 : 1, w: gap ? 400 : (l > .55 ? 600 : 500),
+        col: `rgb(${liftSoft(cr)},${liftSoft(cg)},${liftSoft(cb)})`, ch: gap ? '\u00b7' : gl, start: 0 });
     }
     return cells;
   }
