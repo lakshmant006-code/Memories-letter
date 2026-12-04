@@ -71,8 +71,9 @@
      The photo becomes a grid of 200 x 125 tiny letters taken, in order, from the memory. Each letter takes the
      colour of its spot in the photo and is sized by its brightness, so the letters themselves form the picture. */
   const W = 2000, FONT = 'Inter, system-ui, -apple-system, sans-serif', BG = '#0b0b0c';
-  const COLS = 120, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = W;
-  const liftSoft = v => Math.min(255, 42 + 213 * Math.pow(v / 255, .8)) | 0;   // bright, and shadows stay legible
+  const COLS = 160, CW = W / COLS, CH = CW * 1.6, ROWS = Math.round(W / CH), H = W;
+  const liftSoft = v => Math.min(255, 18 + 237 * Math.pow(v / 255, .86)) | 0;   // deeper blacks, brighter highlights
+  const FONT_W = 600;                                                              // one weight for crisp, even letters
 
   async function makeGrid(img) {
     const side = Math.min(img.naturalWidth, img.naturalHeight);
@@ -129,7 +130,8 @@
       const lum = .2126 * r + .7152 * g + .0722 * b, l = lev(lum), gain = lum > 1 ? Math.min(3, (l * 255) / lum) : 1;
       const sat = c => Math.min(255, Math.max(0, lum + (c - lum) * 1.25));         // a little extra colour
       const cr = Math.min(255, sat(r) * gain), cg = Math.min(255, sat(g) * gain), cb = Math.min(255, sat(b) * gain);
-      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: Math.round(CH * (gap ? .7 : .74 + .38 * l)), a: gap ? .5 : 1, w: gap ? 400 : (l > .55 ? 600 : 500),
+      const lc = Math.pow(l, .6);                                                       // lift midtones so the figure reads in dark photos
+      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: CH * (gap ? .7 : .8 + .34 * lc), a: gap ? .4 : .42 + .58 * lc, w: FONT_W,
         col: `rgb(${liftSoft(cr)},${liftSoft(cg)},${liftSoft(cb)})`, ch: gap ? '\u00b7' : gl, start: 0 });
     }
     return cells;
@@ -142,7 +144,11 @@
   function renderFull(cells) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const o = prep(cv);
-    for (const c of cells) { o.font = `${c.w} ${c.sz}px ${FONT}`; o.globalAlpha = c.a; o.fillStyle = c.col; o.fillText(c.ch, c.x, c.y); }
+    for (const c of cells) {
+      o.font = `${c.w} ${c.sz.toFixed(2)}px ${FONT}`;
+      const tw = o.measureText(c.ch).width, fit = tw > CW * .96 ? (CW * .96) / tw : 1;
+      o.save(); o.translate(c.x, c.y); o.scale(fit, 1); o.globalAlpha = c.a; o.fillStyle = c.col; o.fillText(c.ch, 0, 0); o.restore();
+    }
     o.globalAlpha = 1;
     return cv;
   }
@@ -176,7 +182,7 @@
   }
 
   /* ---------- Share by link (no server): the letter travels inside the link itself ---------- */
-  const SC = COLS, SR = ROWS;          // the shared colour map: one colour per letter
+  const SC = 120, SR = 75;             // the shared colour map: small enough for short links (resampled on open)
   const toB64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
   const fromB64 = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
   async function pipe(bytes, stream) {
