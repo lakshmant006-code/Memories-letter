@@ -92,48 +92,47 @@
     const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, COLS, ROWS);
     return c;
   }
-  // Word-wrap the message into ROWS lines of COLS characters so every word stays whole and the lines can be read.
-  // The message repeats (with a dash between rounds) to fill the picture.
-  function layoutText(text) {
-    let words = text.trim().split(/\s+/).filter(Boolean);
-    if (!words.length) words = ['memory'];
-    const tokens = [...words, '\u2014'], out = []; let ti = 0, rest = null;
-    for (let r = 0; r < ROWS; r++) {
-      let col = 0; const row = [];
-      for (;;) {
-        const w = rest ?? tokens[ti % tokens.length], fromRest = rest !== null;
-        if (w.length > COLS) { if (col === 0) { row.push(...w.slice(0, COLS)); rest = w.slice(COLS); col = COLS; } break; }
-        if (col + (col ? 1 : 0) + w.length > COLS) break;
-        if (col) { row.push(' '); col++; }
-        row.push(...w); col += w.length;
-        if (fromRest) rest = null; else ti++;
+  // Letters are not on a grid. They are scattered across the photo in proportion to its light, so the figure
+  // is drawn by the letters themselves: dense where the photo is bright, sparser in shadow, overlapping freely.
+  // Each letter takes the colour of the photo under it. The message is written in reading order across the picture.
+  const POINTS = 16000;
+  let rngState = 7;                                                    // seeded, so the same photo always gives the same picture
+  const rnd = () => (rngState = (rngState * 16807) % 2147483647) / 2147483647;
+  function sampler(canvas) {
+    const c = canvas.getContext('2d', { willReadFrequently: true }), w = canvas.width, h = canvas.height;
+    const d = c.getImageData(0, 0, w, h).data, at = (x, y, k) => d[(y * w + x) * 4 + k];
+    return (u, v) => {
+      const x = Math.min(w - 1.001, Math.max(0, u * w - .5)), y = Math.min(h - 1.001, Math.max(0, v * h - .5));
+      const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, out = [0, 0, 0];
+      for (let k = 0; k < 3; k++) {
+        const top = at(x0, y0, k) * (1 - fx) + at(x0 + 1, y0, k) * fx, bot = at(x0, y0 + 1, k) * (1 - fx) + at(x0 + 1, y0 + 1, k) * fx;
+        out[k] = top * (1 - fy) + bot * fy;
       }
-      while (row.length < COLS) row.push(' ');
-      out.push(...row);
-    }
-    return out;
+      return out;
+    };
   }
   function cellsFrom(small, text) {
-    let src = small;
-    if (small.width !== COLS || small.height !== ROWS) {   // resample older or different colour maps
-      src = document.createElement('canvas'); src.width = COLS; src.height = ROWS;
-      const x = src.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(small, 0, 0, COLS, ROWS);
+    const at = sampler(small);
+    const pts = [];
+    for (let guard = 0; pts.length < POINTS && guard < POINTS * 40; guard++) {
+      const u = rnd(), v = rnd(), [r, g, b] = at(u, v), lum = (.2126 * r + .7152 * g + .0722 * b) / 255;
+      if (rnd() > .25 + .75 * Math.pow(lum, 1.15)) continue;             // bright areas get many more letters; shadows keep a few
+      pts.push({ u, v, r, g, b, lum });
     }
-    const px = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, COLS, ROWS).data, glyphs = layoutText(text), cells = [];
-    // Auto-levels: stretch the photo's own light range to the full range, so a dull or dark photo still reads clearly.
-    const lums = []; for (let i = 0; i < px.length; i += 4) lums.push(.2126 * px[i] + .7152 * px[i + 1] + .0722 * px[i + 2]);
-    lums.sort((a, b) => a - b);
-    const lo = lums[Math.floor(lums.length * .03)], hi = Math.max(lo + 40, lums[Math.floor(lums.length * .985)]);
-    const lev = v => Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
-    for (let gy = 0; gy < ROWS; gy++) for (let gx = 0; gx < COLS; gx++) {
-      const k = gy * COLS + gx, i = k * 4, r = px[i], g = px[i + 1], b = px[i + 2], gl = glyphs[k], gap = gl === ' ';
-      const lum = .2126 * r + .7152 * g + .0722 * b, l = lev(lum), gain = lum > 1 ? Math.min(3, (l * 255) / lum) : 1;
-      const sat = c => Math.min(255, Math.max(0, lum + (c - lum) * 1.25));         // a little extra colour
-      const cr = Math.min(255, sat(r) * gain), cg = Math.min(255, sat(g) * gain), cb = Math.min(255, sat(b) * gain);
-      const lc = Math.pow(l, .6);                                                       // lift midtones so the figure reads in dark photos
-      cells.push({ gx, gy, x: gx * CW + CW / 2, y: gy * CH + CH / 2, sz: CH * (gap ? .7 : .8 + .34 * lc), a: gap ? .4 : .42 + .58 * lc, w: FONT_W,
-        col: `rgb(${liftSoft(cr)},${liftSoft(cg)},${liftSoft(cb)})`, ch: gap ? '\u00b7' : gl, start: 0 });
-    }
+    // auto-levels on the sampled light, so a dark photo still shows its form
+    const sortedL = pts.map(p => p.lum).sort((x, y) => x - y);
+    const lo = sortedL[Math.floor(sortedL.length * .03)] || 0, hi = Math.max(lo + .15, sortedL[Math.floor(sortedL.length * .985)] || 1);
+    const seq = [...text.replace(/\s+/g, ' ').trim()]; if (!seq.length) seq.push(...'memory');
+    // reading order: top to bottom in bands, left to right within a band
+    const reading = pts.slice().sort((p, q) => (Math.floor(p.v * 40) - Math.floor(q.v * 40)) || (p.u - q.u));
+    reading.forEach((p, i) => { p.ch = seq[i % seq.length]; });
+    const cells = pts.map(p => {
+      const l = Math.min(1, Math.max(0, (p.lum - lo) / (hi - lo))), lc = Math.pow(l, .75), gain = p.lum > .004 ? Math.min(3, (l * 255) / (p.lum * 255)) : 1;
+      const sat = c => Math.min(255, Math.max(0, p.lum * 255 + (c - p.lum * 255) * 1.2));
+      return { x: p.u * W, y: p.v * H, sz: CH * (1.5 + 2.1 * lc), a: .4 + .6 * lc, w: FONT_W, lum: p.lum, ch: p.ch, start: 0,
+        col: `rgb(${liftSoft(Math.min(255, sat(p.r) * gain))},${liftSoft(Math.min(255, sat(p.g) * gain))},${liftSoft(Math.min(255, sat(p.b) * gain))})` };
+    });
+    cells.sort((p, q) => p.lum - q.lum);                                 // paint dark first, bright last: the light stays on top
     return cells;
   }
   function prep(canvas) {
@@ -141,43 +140,26 @@
     o.globalAlpha = 1; o.globalCompositeOperation = 'source-over'; o.fillStyle = BG; o.fillRect(0, 0, canvas.width, canvas.height);
     o.textAlign = 'center'; o.textBaseline = 'middle'; return o;
   }
+  function drawCell(o, c) {
+    if (c.ch === ' ') return;
+    o.font = `${c.w} ${c.sz.toFixed(2)}px ${FONT}`;
+    const target = c.sz * .62, tw = o.measureText(c.ch).width, fit = tw > target ? target / tw : 1;
+    o.save(); o.translate(c.x, c.y); o.scale(fit, 1); o.globalAlpha = c.a; o.fillStyle = c.col; o.fillText(c.ch, 0, 0); o.restore();
+  }
   function renderFull(cells) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const o = prep(cv);
-    for (const c of cells) {
-      o.font = `${c.w} ${c.sz.toFixed(2)}px ${FONT}`;
-      const tw = o.measureText(c.ch).width, fit = tw > CW * .96 ? (CW * .96) / tw : 1;
-      o.save(); o.translate(c.x, c.y); o.scale(fit, 1); o.globalAlpha = c.a; o.fillStyle = c.col; o.fillText(c.ch, 0, 0); o.restore();
-    }
-    o.globalAlpha = 1;
-    return cv;
+    const o = prep(cv); for (const c of cells) drawCell(o, c); o.globalAlpha = 1; return cv;
   }
-  // Every letter animates on its own: it rises a little, grows and fades up. A soft diagonal wave sets when each one starts.
+  // The picture develops in the same order it is painted: the shadows first, then the light, letter by letter.
   function playLetters(cv, full, cells, alive) {
     const o = prep(cv);
     if (reduce) { o.drawImage(full, 0, 0); return; }
-    const T = 1800, DUR = 480, JITTER = 160;
-    for (const c of cells) c.start = ((c.gx / COLS) * .45 + (c.gy / ROWS) * .55) * T + Math.random() * JITTER;
-    const order = cells.slice().sort((a, b) => a.start - b.start), active = [];
-    let next = 0; const t0 = performance.now();
+    const T = 2200, n = cells.length, t0 = performance.now(); let next = 0;
     (function step(now) {
       if (!alive()) return;
-      const t = now - t0;
-      while (next < order.length && order[next].start <= t) active.push(order[next++]);
-      for (let i = active.length - 1; i >= 0; i--) {     // clear each animating cell
-        const c = active[i];
-        o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1; o.fillStyle = BG; o.fillRect(c.gx * CW, c.gy * CH, CW, CH);
-      }
-      o.globalCompositeOperation = 'lighter';              // then add the letter back in: it can never cover a neighbour
-      for (let i = active.length - 1; i >= 0; i--) {
-        const c = active[i], p = Math.min(1, (t - c.start) / DUR), e = 1 - Math.pow(1 - p, 3);
-        const s = .55 + .45 * e, x = c.gx * CW, y = c.gy * CH;
-        o.globalAlpha = e;
-        o.drawImage(full, x, y, CW, CH, x + CW * (1 - s) / 2, y + CH * (1 - s) / 2 + (1 - e) * CH * .3, CW * s, CH * s);
-        if (p >= 1) { active[i] = active[active.length - 1]; active.pop(); }
-      }
-      o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1;
-      if (next < order.length || active.length) requestAnimationFrame(step); else o.drawImage(full, 0, 0);
+      const t = now - t0, target = Math.min(n, Math.floor(n * Math.min(1, t / T)) + 1);
+      for (; next < target; next++) drawCell(o, cells[next]);
+      if (next < n) requestAnimationFrame(step); else o.drawImage(full, 0, 0);
     })(t0);
   }
 
